@@ -293,13 +293,14 @@ Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: 
 Write-Host 'Theme Picker'
 $picker = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$env:ProgramFiles\PowerCLI\scripts\ThemePicker.ps1`""
 $win = Get-Window 'PowerCLI Theme Picker' 90
-$entry = Find-In $win 'Gruvbox' 30 'ListItem'
-$sel = Get-Pattern $entry ([System.Windows.Automation.SelectionItemPattern]::Pattern)
-if ($sel) { $sel.Select() }
-else {
-    $lb = $win.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match 'LISTBOX' } | Select-Object -First 1
-    [void][PclE2E.W32]::SendMessage((Get-Hwnd $lb), $LB_SETCURSEL, [IntPtr]2, [IntPtr]::Zero)
-}
+# Select Gruvbox in the list (LB_SETCURSEL + LBN_SELCHANGE, as a click does).
+$lb = Wait-Until { $win.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match 'LISTBOX' } | Select-Object -First 1 } 30 'theme list'
+$lh = Get-Hwnd $lb
+$li = [int][PclE2E.W32]::SendMessageStr($lh, 0x01A2, [IntPtr](-1), 'Gruvbox')   # LB_FINDSTRINGEXACT
+Assert ($li -ge 0) "picker lists Gruvbox (index $li)"
+[void][PclE2E.W32]::SendMessage($lh, $LB_SETCURSEL, [IntPtr]$li, [IntPtr]::Zero)
+[void][PclE2E.W32]::SendMessage([PclE2E.W32]::GetParent($lh), $WM_COMMAND, [IntPtr]((1 -shl 16) -bor [PclE2E.W32]::GetDlgCtrlID($lh)), $lh)
+Assert ($null -ne (Find-In $win 'Retro groove*' 10)) 'picker shows the Gruvbox description after selecting it'
 Assert (Get-Toggle (Find-Check $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
 Assert (Get-Toggle (Find-Check $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
 Start-Sleep -Milliseconds 500
