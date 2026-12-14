@@ -32,7 +32,7 @@ $Tree = [System.Windows.Automation.TreeScope]
 New-Item -ItemType Directory -Force -Path $Shots | Out-Null
 $script:checks = 0
 
-function Assert([bool]$cond, [string]$what) {
+function Assert($cond, [string]$what) {
     if (-not $cond) { throw "ASSERTION FAILED: $what" }
     $script:checks++
     Write-Host "  ok - $what"
@@ -280,7 +280,7 @@ foreach ($n in 'Windows PowerShell', 'PowerShell', $Distribution) {
 Assert ($null -eq $byName['Command Prompt'].PSObject.Properties['colorScheme']) 'Command Prompt profile left alone'
 Assert (Test-Path "$wtSettings.powercli.bak") 'settings.json was backed up'
 Assert (Test-Path (Join-Path $wtDir 'Fragments\PowerCLI\powercli.json')) 'scheme fragment installed'
-Assert ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties['MesloLGS NF Regular (TrueType)']) 'font registered for the user'
+Assert ($null -ne (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties['MesloLGS NF Regular (TrueType)']) 'font registered for the user'
 
 Write-Host 'WSL'
 Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'nord') "WSL ${Distribution}: powercli installed with theme nord"

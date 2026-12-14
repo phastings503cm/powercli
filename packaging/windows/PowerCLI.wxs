@@ -121,7 +121,7 @@
                  Text="You can change these later with the PowerCLI Theme Picker." />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
 
-        <Control Id="ThemeLabel" Type="Text" X="20" Y="54" Width="60" Height="14" NoPrefix="yes" Text="&amp;Theme:" />
+        <Control Id="ThemeLabel" Type="Text" X="20" Y="54" Width="60" Height="14" Text="&amp;Theme:" />
         <Control Id="ThemeCombo" Type="ComboBox" X="80" Y="52" Width="200" Height="16" Property="THEME" ComboList="yes" Sorted="no">
           <ComboBox Property="THEME">
             <ListItem Value="classic" Text="Classic (powerline)" />
