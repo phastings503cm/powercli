@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>PowerCLI</title>
+    <organization>io.github.powercli</organization>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE.txt"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <!-- customize="always" opens the checkbox list of components by default -->
+    <options customize="always" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
+    </volume-check>
+
+    <choices-outline>
+        <line choice="core"/>
+        <line choice="font"/>
+        <line choice="zsh"/>
+        <line choice="bash"/>
+        <line choice="terminal"/>
+    </choices-outline>
+
+    <choice id="core" title="PowerCLI prompt" enabled="false" selected="true"
+            description="The powerline prompt with git status and the 'powercli' command (installed to /usr/local/share/powercli). Required.">
+        <pkg-ref id="io.github.powercli.core"/>
+    </choice>
+    <choice id="font" title="MesloLGS NF font" start_selected="true"
+            description="Powerline-patched font that draws the arrow, branch and lock glyphs. Installed to /Library/Fonts.">
+        <pkg-ref id="io.github.powercli.font"/>
+    </choice>
+    <choice id="zsh" title="Enable for zsh" start_selected="true"
+            description="Adds the prompt to ~/.zshrc. zsh is the default shell on macOS.">
+        <pkg-ref id="io.github.powercli.zsh"/>
+    </choice>
+    <choice id="bash" title="Enable for bash" start_selected="true"
+            description="Adds the prompt to ~/.bashrc and ~/.bash_profile.">
+        <pkg-ref id="io.github.powercli.bash"/>
+    </choice>
+    <choice id="terminal" title="Set up Terminal.app and iTerm2" start_selected="true"
+            description="Sets Terminal.app's default profile to the powerline font and theme background, and adds a 'PowerCLI' iTerm2 profile with the full color scheme. macOS may ask you to allow Installer to control Terminal.">
+        <pkg-ref id="io.github.powercli.terminal"/>
+    </choice>
+
+    <pkg-ref id="io.github.powercli.core" version="@VERSION@" onConclusion="none">core.pkg</pkg-ref>
+    <pkg-ref id="io.github.powercli.font" version="@VERSION@" onConclusion="none">font.pkg</pkg-ref>
+    <pkg-ref id="io.github.powercli.zsh" version="@VERSION@" onConclusion="none">zsh.pkg</pkg-ref>
+    <pkg-ref id="io.github.powercli.bash" version="@VERSION@" onConclusion="none">bash.pkg</pkg-ref>
+    <pkg-ref id="io.github.powercli.terminal" version="@VERSION@" onConclusion="none">terminal.pkg</pkg-ref>
+</installer-gui-script>

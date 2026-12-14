@@ -1,0 +1,5 @@
+#!/bin/bash
+# Point Terminal.app and iTerm2 at the powerline font and theme colors.
+. "$(dirname "$0")/common.sh"
+run_as_user "$PCL" terminal all || true
+exit 0

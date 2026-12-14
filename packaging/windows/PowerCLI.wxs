@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PowerCLI MSI (WiX Toolset v5).
+
+  Build:  pwsh packaging/windows/build-msi.ps1 -Version 1.2.3
+  Silent: msiexec /i PowerCLI.msi /qn THEME=nord OPT_WSL_OFF=1 OPT_FONT=1
+
+  Public properties (checkbox = any value is "on", empty is "off"):
+    THEME           classic | solarized-dark | gruvbox | dracula | nord
+    OPT_PWSH        add the prompt to Windows PowerShell 5.1 and PowerShell 7 profiles
+    OPT_WT          apply the theme's colors and font to Windows Terminal
+    OPT_WSL         install the bash/zsh prompt in every WSL distribution (ticked automatically when
+                    WSL has a distribution; pass OPT_WSL_OFF=1 to skip)
+    OPT_FONT        install the MesloLGS NF font for the current user
+    OPT_EXECPOLICY  set the CurrentUser execution policy to RemoteSigned if scripts are blocked
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="PowerCLI"
+           Manufacturer="PowerCLI"
+           Version="$(var.Version)"
+           UpgradeCode="7d5f4a7e-3c1b-4b9e-9a51-0b8f2c6e4d21"
+           Scope="perMachine"
+           Compressed="yes"
+           InstallerVersion="500">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPCOMMENTS" Value="Powerline-style prompt with git for PowerShell, WSL and Windows Terminal" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.ProjectUrl)" />
+
+    <!-- ===================================================== detection -->
+    <!-- WSL counts as installed when the user has a default distribution. -->
+    <Property Id="WSL_DISTRO">
+      <RegistrySearch Id="WslDefaultDistro" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Lxss"
+                      Name="DefaultDistribution" Type="raw" />
+    </Property>
+    <Property Id="WSL_EXE">
+      <DirectorySearch Id="Sys32Dir" Path="[System64Folder]" Depth="0">
+        <FileSearch Id="WslExe" Name="wsl.exe" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="WT_PACKAGE">
+      <DirectorySearch Id="WtPackageDir" Path="[LocalAppDataFolder]Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe" Depth="0" />
+    </Property>
+    <!-- Remember the theme the user picked last time (written by Set-PowerCliTheme). -->
+    <Property Id="THEME" Value="classic" Secure="yes">
+      <RegistrySearch Id="PreviousTheme" Root="HKCU" Key="Software\PowerCLI" Name="Theme" Type="raw" />
+    </Property>
+
+    <!-- ===================================================== options -->
+    <Property Id="OPT_PWSH" Value="1" Secure="yes" />
+    <Property Id="OPT_WT" Value="1" Secure="yes" />
+    <Property Id="OPT_FONT" Value="1" Secure="yes" />
+    <Property Id="OPT_EXECPOLICY" Value="1" Secure="yes" />
+    <Property Id="OPT_WSL" Secure="yes" />
+    <!-- Tick the WSL box only when WSL is actually usable. -->
+    <SetProperty Id="OPT_WSL" Value="1" After="AppSearch" Sequence="first"
+                 Condition="WSL_DISTRO AND NOT OPT_WSL_OFF" />
+
+    <!-- ===================================================== files -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="PowerCLI" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="StartMenuDir" Name="PowerCLI" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PayloadDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcuts" Directory="StartMenuDir" Guid="b3a4f5e1-8d2c-4f6a-a9b7-2c1d0e3f4a51">
+      <Shortcut Id="ThemePickerShortcut"
+                Name="PowerCLI Theme Picker"
+                Description="Preview and switch PowerCLI themes for PowerShell, WSL and Windows Terminal"
+                Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe"
+                Arguments="-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLFOLDER]scripts\ThemePicker.ps1&quot;"
+                WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveStartMenuDir" On="uninstall" />
+      <RegistryValue Root="HKMU" Key="Software\PowerCLI\Installer" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="PowerCLI" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="StartMenuShortcuts" />
+    </Feature>
+
+    <!-- ===================================================== actions -->
+    <!-- Per-user configuration runs as the installing user (Impersonate="yes"). -->
+    <SetProperty Id="PowerCliConfigure" Sequence="execute" Before="PowerCliConfigure"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]scripts\Install-PowerCli.ps1&quot; -Theme &quot;[THEME]&quot; -Options &quot;pwsh=[OPT_PWSH];wt=[OPT_WT];wsl=[OPT_WSL];font=[OPT_FONT];policy=[OPT_EXECPOLICY]&quot;" />
+    <CustomAction Id="PowerCliConfigure" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+
+    <SetProperty Id="PowerCliUnconfigure" Sequence="execute" Before="PowerCliUnconfigure"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]scripts\Uninstall-PowerCli.ps1&quot;" />
+    <CustomAction Id="PowerCliUnconfigure" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="PowerCliUnconfigure" Before="RemoveFiles"
+              Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PowerCliConfigure" After="InstallFiles"
+              Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+
+    <!-- ===================================================== UI -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <UI>
+      <Dialog Id="PowerCliOptionsDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Choose a theme and integrations" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="You can change these later with the PowerCLI Theme Picker." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="ThemeLabel" Type="Text" X="20" Y="54" Width="60" Height="14" NoPrefix="yes" Text="&amp;Theme:" />
+        <Control Id="ThemeCombo" Type="ComboBox" X="80" Y="52" Width="200" Height="16" Property="THEME" ComboList="yes" Sorted="no">
+          <ComboBox Property="THEME">
+            <ListItem Value="classic" Text="Classic (powerline)" />
+            <ListItem Value="solarized-dark" Text="Solarized Dark" />
+            <ListItem Value="gruvbox" Text="Gruvbox" />
+            <ListItem Value="dracula" Text="Dracula" />
+            <ListItem Value="nord" Text="Nord" />
+          </ComboBox>
+        </Control>
+
+        <Control Id="ChkPwsh" Type="CheckBox" X="20" Y="76" Width="330" Height="15" Property="OPT_PWSH" CheckBoxValue="1"
+                 Text="PowerShell prompt (Windows PowerShell 5.1 and PowerShell 7)" />
+        <Control Id="ChkPolicy" Type="CheckBox" X="34" Y="92" Width="316" Height="15" Property="OPT_EXECPOLICY" CheckBoxValue="1"
+                 Text="Allow profile scripts to run (CurrentUser execution policy: RemoteSigned)" />
+        <Control Id="ChkWt" Type="CheckBox" X="20" Y="110" Width="330" Height="15" Property="OPT_WT" CheckBoxValue="1"
+                 Text="Windows Terminal: theme colors and powerline font for PowerShell and WSL tabs" />
+        <Control Id="ChkFont" Type="CheckBox" X="20" Y="128" Width="330" Height="15" Property="OPT_FONT" CheckBoxValue="1"
+                 Text="Install the MesloLGS NF powerline font (needed for the arrow glyphs)" />
+        <Control Id="ChkWsl" Type="CheckBox" X="20" Y="146" Width="330" Height="15" Property="OPT_WSL" CheckBoxValue="1"
+                 Text="WSL: install the bash/zsh powerline prompt in every Linux distribution"
+                 DisableCondition="NOT WSL_DISTRO" EnableCondition="WSL_DISTRO" />
+
+        <Control Id="WslOk" Type="Text" X="34" Y="164" Width="316" Height="26" NoPrefix="yes"
+                 Text="WSL detected (default distribution found). The prompt and theme will be installed inside it."
+                 ShowCondition="WSL_DISTRO" HideCondition="NOT WSL_DISTRO" />
+        <Control Id="WslNoDistro" Type="Text" X="34" Y="164" Width="316" Height="40" NoPrefix="yes"
+                 Text="WSL is installed but has no Linux distribution yet. Run 'wsl --install -d Ubuntu', then run Install-PowerCliWsl or re-run this installer (Repair)."
+                 ShowCondition="WSL_EXE AND NOT WSL_DISTRO" HideCondition="WSL_DISTRO OR NOT WSL_EXE" />
+        <Control Id="WslMissing" Type="Text" X="34" Y="164" Width="316" Height="40" NoPrefix="yes"
+                 Text="WSL is not installed. To use the prompt in Linux too, run 'wsl --install' in an admin terminal, reboot, then re-run this installer (Repair)."
+                 ShowCondition="NOT WSL_EXE" HideCondition="WSL_EXE" />
+        <Control Id="WtMissing" Type="Text" X="20" Y="208" Width="330" Height="22" NoPrefix="yes"
+                 Text="Windows Terminal was not found; its color schemes will be registered for when you install it."
+                 ShowCondition="NOT WT_PACKAGE" HideCondition="WT_PACKAGE" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- License -> Options -> Install folder (later rows win over WixUI_InstallDir's defaults). -->
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="PowerCliOptionsDlg" Order="10" Condition="LicenseAccepted = &quot;1&quot;" />
+      <Publish Dialog="PowerCliOptionsDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
+      <Publish Dialog="PowerCliOptionsDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="PowerCliOptionsDlg" Order="10" />
+    </UI>
+  </Package>
+</Wix>

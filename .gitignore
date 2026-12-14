@@ -1,0 +1,6 @@
+/obj/
+/dist/
+.DS_Store
+*.msi
+*.dmg
+*.wixpdb

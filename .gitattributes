@@ -1,0 +1,12 @@
+* text=auto
+# Everything that runs in bash/zsh (including inside WSL) must keep LF endings.
+*.sh text eol=lf
+*.theme text eol=lf
+src/shell/bin/powercli text eol=lf
+packaging/macos/scripts/* text eol=lf
+VERSION text eol=lf
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.wxs text eol=crlf
+*.ttf binary

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Enable the PowerCLI prompt in the logged-in user's ~/.zshrc.
+. "$(dirname "$0")/common.sh"
+run_as_user "$PCL" init zsh || true
+exit 0

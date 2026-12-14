@@ -1,0 +1,461 @@
+#!/usr/bin/env bash
+# powercli — manage the PowerCLI powerline prompt (themes, shells, terminal).
+# Compatible with bash 3.2 (macOS) and newer.
+set -u
+
+# Resolve our real location (following symlinks such as /usr/local/bin/powercli).
+_self=$0
+while [ -L "$_self" ]; do
+  _link=$(readlink "$_self")
+  case $_link in
+    /*) _self=$_link ;;
+    *) _self=$(dirname "$_self")/$_link ;;
+  esac
+done
+POWERCLI_HOME=$(cd "$(dirname "$_self")/.." && pwd)
+export POWERCLI_HOME
+
+CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/powercli
+CONFIG_FILE=${POWERCLI_CONFIG:-$CONFIG_DIR/config}
+MARK_BEGIN='# >>> powercli >>>'
+MARK_END='# <<< powercli <<<'
+FONT_FAMILY='MesloLGS NF'
+FONT_PS_NAME='MesloLGS-NF-Regular'
+
+if [ -t 1 ]; then
+  B=$(printf '\033[1m') D=$(printf '\033[2m') R=$(printf '\033[0m')
+  G=$(printf '\033[32m') Y=$(printf '\033[33m') E=$(printf '\033[31m')
+else
+  B='' D='' R='' G='' Y='' E=''
+fi
+
+say() { printf '%s\n' "$*"; }
+ok() { printf '%s✔%s %s\n' "$G" "$R" "$*"; }
+warn() { printf '%s!%s %s\n' "$Y" "$R" "$*" >&2; }
+die() { printf '%s✘%s %s\n' "$E" "$R" "$*" >&2; exit 1; }
+
+version() { cat "$POWERCLI_HOME/VERSION" 2>/dev/null || echo dev; }
+
+is_macos() { [ "$(uname -s)" = Darwin ]; }
+is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
+
+# ------------------------------------------------------------------ config
+config_get() {
+  # shellcheck disable=SC1090,SC2034
+  (
+    POWERCLI_THEME=classic POWERCLI_GLYPHS=powerline
+    POWERCLI_SEGMENTS='venv user host ssh cwd readonly git jobs exit root'
+    POWERCLI_CWD_DEPTH=4 POWERCLI_NEWLINE=0 POWERCLI_GIT_UNTRACKED=1
+    [ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+    eval "printf '%s\n' \"\${$1:-}\""
+  )
+}
+
+config_set() { # KEY VALUE
+  local key=$1 val=$2 tmp
+  mkdir -p "$(dirname "$CONFIG_FILE")"
+  touch "$CONFIG_FILE"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/powercli.XXXXXX")
+  grep -v "^$key=" "$CONFIG_FILE" >"$tmp" || true
+  # single-quote the value safely
+  val=$(printf '%s' "$val" | sed "s/'/'\\\\''/g")
+  printf "%s='%s'\n" "$key" "$val" >>"$tmp"
+  cat "$tmp" >"$CONFIG_FILE"
+  rm -f "$tmp"
+}
+
+config_unset() {
+  local tmp
+  [ -f "$CONFIG_FILE" ] || return 0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/powercli.XXXXXX")
+  grep -v "^$1=" "$CONFIG_FILE" >"$tmp" || true
+  cat "$tmp" >"$CONFIG_FILE"
+  rm -f "$tmp"
+}
+
+config_key() { # friendly name -> variable
+  case $1 in
+    theme) echo POWERCLI_THEME ;;
+    glyphs) echo POWERCLI_GLYPHS ;;
+    segments) echo POWERCLI_SEGMENTS ;;
+    cwd-depth | cwd_depth) echo POWERCLI_CWD_DEPTH ;;
+    newline) echo POWERCLI_NEWLINE ;;
+    git-untracked | git_untracked) echo POWERCLI_GIT_UNTRACKED ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_config() {
+  local sub=${1:-list}
+  case $sub in
+    list | '')
+      local k
+      for k in theme glyphs segments cwd-depth newline git-untracked; do
+        printf '%-14s %s\n' "$k" "$(config_get "$(config_key $k)")"
+      done
+      say "${D}file: $CONFIG_FILE$R"
+      ;;
+    get) [ $# -ge 2 ] || die "usage: powercli config get KEY"
+      config_get "$(config_key "$2" || die "unknown key: $2")" ;;
+    set) [ $# -ge 3 ] || die "usage: powercli config set KEY VALUE"
+      local var
+      var=$(config_key "$2") || die "unknown key: $2 (theme glyphs segments cwd-depth newline git-untracked)"
+      case $2 in
+        theme) theme_file "$3" >/dev/null || die "no such theme: $3" ;;
+        glyphs) case $3 in powerline | ascii) ;; *) die "glyphs must be 'powerline' or 'ascii'" ;; esac ;;
+        newline | git-untracked) case $3 in 0 | 1) ;; *) die "$2 must be 0 or 1" ;; esac ;;
+        cwd-depth) case $3 in *[!0-9]* | '') die "cwd-depth must be a number" ;; esac ;;
+      esac
+      config_set "$var" "$3"
+      ok "$2 = $3" ;;
+    unset) [ $# -ge 2 ] || die "usage: powercli config unset KEY"
+      config_unset "$(config_key "$2" || die "unknown key: $2")"
+      ok "$2 reset to default" ;;
+    path) say "$CONFIG_FILE" ;;
+    *) die "usage: powercli config [list|get KEY|set KEY VALUE|unset KEY|path]" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ themes
+theme_dirs() {
+  printf '%s\n' "$CONFIG_DIR/themes" "$POWERCLI_HOME/themes" "$POWERCLI_HOME/../themes"
+}
+
+theme_file() {
+  local d
+  case $1 in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+  while IFS= read -r d; do
+    [ -r "$d/$1.theme" ] && { printf '%s\n' "$d/$1.theme"; return 0; }
+  done <<EOF
+$(theme_dirs)
+EOF
+  return 1
+}
+
+theme_names() {
+  local d f
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*.theme; do
+      [ -r "$f" ] || continue
+      f=${f##*/}
+      printf '%s\n' "${f%.theme}"
+    done
+  done <<EOF
+$(theme_dirs)
+EOF
+}
+
+theme_value() { # THEME KEY
+  local f
+  f=$(theme_file "$1") || return 1
+  sed -n "s/^$2=//p" "$f" | tr -d '\r' | head -n 1
+}
+
+preview() { bash -c '. "$1/powercli.sh" --preview "$2"' powercli-preview "$POWERCLI_HOME" "$1"; }
+
+cmd_theme() {
+  local sub=${1:-list}
+  case $sub in
+    list | ls)
+      local cur name
+      cur=$(config_get POWERCLI_THEME)
+      for name in $(theme_names | sort -u); do
+        if [ "$name" = "$cur" ]; then
+          printf '%s* %s%s  %s%s%s\n' "$G" "$name" "$R" "$D" "$(theme_value "$name" DESCRIPTION)" "$R"
+        else
+          printf '  %s%s%s  %s%s%s\n' "$B" "$name" "$R" "$D" "$(theme_value "$name" DESCRIPTION)" "$R"
+        fi
+        if [ -t 1 ] && [ "${2:-}" != --plain ]; then
+          printf '    '
+          preview "$name"
+        fi
+      done
+      ;;
+    current) config_get POWERCLI_THEME ;;
+    set | use)
+      [ $# -ge 2 ] || die "usage: powercli theme set NAME"
+      theme_file "$2" >/dev/null || die "no such theme: $2 (see: powercli theme list)"
+      config_set POWERCLI_THEME "$2"
+      ok "theme set to $2"
+      if [ "${3:-}" = --terminal ]; then cmd_terminal all; fi
+      ;;
+    preview)
+      preview "${2:-$(config_get POWERCLI_THEME)}"
+      ;;
+    path) theme_file "${2:-$(config_get POWERCLI_THEME)}" ;;
+    *)
+      # `powercli theme NAME` shorthand
+      if theme_file "$sub" >/dev/null; then cmd_theme set "$sub"; else
+        die "usage: powercli theme [list|current|set NAME|preview [NAME]|path [NAME]]"
+      fi
+      ;;
+  esac
+}
+
+# --------------------------------------------------------------- shell rc
+rc_files_for() {
+  case $1 in
+    bash)
+      echo "$HOME/.bashrc"
+      # macOS Terminal starts login shells, which only read .bash_profile.
+      if is_macos || [ -f "$HOME/.bash_profile" ]; then echo "$HOME/.bash_profile"; fi
+      ;;
+    zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+  esac
+}
+
+rc_block() {
+  cat <<EOF
+$MARK_BEGIN
+# Powerline-style prompt. Managed by 'powercli init'; remove with 'powercli deinit'.
+if [ -r '$POWERCLI_HOME/powercli.sh' ]; then . '$POWERCLI_HOME/powercli.sh'; fi
+$MARK_END
+EOF
+}
+
+rc_strip() { # FILE — remove our block in place
+  local tmp
+  [ -f "$1" ] || return 0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/powercli.XXXXXX")
+  awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+    $0 == b { skip = 1; next }
+    $0 == e { skip = 0; next }
+    !skip { print }' "$1" >"$tmp"
+  cat "$tmp" >"$1"
+  rm -f "$tmp"
+}
+
+shells_auto() {
+  echo bash
+  if command -v zsh >/dev/null 2>&1 || [ -f "${ZDOTDIR:-$HOME}/.zshrc" ]; then echo zsh; fi
+}
+
+cmd_init() {
+  local shells sh f
+  case ${1:-auto} in
+    auto | all) shells=$(shells_auto) ;;
+    bash | zsh) shells=$1 ;;
+    *) die "usage: powercli init [auto|bash|zsh]" ;;
+  esac
+  for sh in $shells; do
+    for f in $(rc_files_for "$sh"); do
+      [ -f "$f" ] || touch "$f"
+      rc_strip "$f"
+      # keep a trailing newline before our block
+      if [ -s "$f" ] && [ "$(tail -c 1 "$f" | od -An -c | tr -d ' ')" != '\n' ]; then echo >>"$f"; fi
+      rc_block >>"$f"
+      ok "enabled in $f"
+    done
+  done
+  say "${D}Open a new terminal window to see the prompt.$R"
+}
+
+cmd_deinit() {
+  local f
+  for f in "$HOME/.bashrc" "$HOME/.bash_profile" "${ZDOTDIR:-$HOME}/.zshrc"; do
+    if [ -f "$f" ] && grep -qF "$MARK_BEGIN" "$f"; then
+      rc_strip "$f"
+      ok "removed from $f"
+    fi
+  done
+}
+
+# ------------------------------------------------------------------ fonts
+font_installed() {
+  if is_macos; then
+    ls "$HOME/Library/Fonts/"MesloLGS* /Library/Fonts/MesloLGS* >/dev/null 2>&1
+  elif command -v fc-list >/dev/null 2>&1; then
+    fc-list 2>/dev/null | grep -q "$FONT_FAMILY"
+  else
+    return 1
+  fi
+}
+
+cmd_font() {
+  local src=$POWERCLI_HOME/fonts dest
+  if is_wsl; then
+    say "WSL uses the Windows font: the Windows installer sets up '$FONT_FAMILY' in Windows Terminal."
+    return 0
+  fi
+  ls "$src"/*.ttf >/dev/null 2>&1 || die "no bundled fonts in $src (install '$FONT_FAMILY' manually)"
+  if is_macos; then dest=$HOME/Library/Fonts; else dest=${XDG_DATA_HOME:-$HOME/.local/share}/fonts; fi
+  mkdir -p "$dest"
+  cp "$src"/*.ttf "$dest"/
+  command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$dest" >/dev/null 2>&1
+  ok "installed $FONT_FAMILY to $dest"
+}
+
+# --------------------------------------------------------------- terminal
+hex_rgb16() { # #RRGGBB -> "r, g, b" in 0..65535 (AppleScript)
+  local h=${1#\#}
+  printf '%d, %d, %d' $((0x${h:0:2} * 257)) $((0x${h:2:2} * 257)) $((0x${h:4:2} * 257))
+}
+
+hex_iterm() { # #RRGGBB -> iTerm2 color dict
+  local h=${1#\#}
+  awk -v r=$((0x${h:0:2})) -v g=$((0x${h:2:2})) -v b=$((0x${h:4:2})) 'BEGIN {
+    printf "{\"Red Component\": %.6f, \"Green Component\": %.6f, \"Blue Component\": %.6f, \"Alpha Component\": 1, \"Color Space\": \"sRGB\"}", r/255, g/255, b/255 }'
+}
+
+setup_iterm() {
+  local theme=$1 dir file i key
+  dir="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
+  file="$dir/powercli.json"
+  mkdir -p "$dir"
+  local keys="BLACK RED GREEN YELLOW BLUE PURPLE CYAN WHITE BRIGHT_BLACK BRIGHT_RED BRIGHT_GREEN BRIGHT_YELLOW BRIGHT_BLUE BRIGHT_PURPLE BRIGHT_CYAN BRIGHT_WHITE"
+  {
+    printf '{\n  "Profiles": [{\n'
+    printf '    "Name": "PowerCLI",\n    "Guid": "5e1d2c3b-powercli-profile",\n'
+    printf '    "Normal Font": "%s 13",\n    "Non Ascii Font": "%s 13",\n' "$FONT_PS_NAME" "$FONT_PS_NAME"
+    printf '    "Background Color": %s,\n' "$(hex_iterm "$(theme_value "$theme" TERM_BACKGROUND)")"
+    printf '    "Foreground Color": %s,\n' "$(hex_iterm "$(theme_value "$theme" TERM_FOREGROUND)")"
+    printf '    "Bold Color": %s,\n' "$(hex_iterm "$(theme_value "$theme" TERM_FOREGROUND)")"
+    printf '    "Cursor Color": %s,\n' "$(hex_iterm "$(theme_value "$theme" TERM_CURSOR)")"
+    printf '    "Selection Color": %s,\n' "$(hex_iterm "$(theme_value "$theme" TERM_SELECTION)")"
+    i=0
+    for key in $keys; do
+      printf '    "Ansi %d Color": %s,\n' "$i" "$(hex_iterm "$(theme_value "$theme" "TERM_$key")")"
+      i=$((i + 1))
+    done
+    printf '    "Tags": ["PowerCLI"]\n  }]\n}\n'
+  } >"$file"
+  ok "iTerm2 profile 'PowerCLI' written to $file"
+  if [ "${POWERCLI_ITERM_DEFAULT:-1}" = 1 ]; then
+    defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string 5e1d2c3b-powercli-profile 2>/dev/null &&
+      ok "iTerm2 default profile set to PowerCLI (restart iTerm2)"
+  fi
+}
+
+setup_terminal_app() {
+  local theme=$1 bg fg
+  bg=$(hex_rgb16 "$(theme_value "$theme" TERM_BACKGROUND)")
+  fg=$(hex_rgb16 "$(theme_value "$theme" TERM_FOREGROUND)")
+  if osascript >/dev/null 2>&1 <<EOF
+tell application "Terminal"
+  set s to default settings
+  set font name of s to "$FONT_PS_NAME"
+  set font size of s to 13
+  set background color of s to {$bg}
+  set normal text color of s to {$fg}
+  set bold text color of s to {$fg}
+  set cursor color of s to {$fg}
+end tell
+EOF
+  then
+    ok "Terminal.app default profile updated (font + colors)"
+  else
+    warn "could not update Terminal.app (allow automation in System Settings > Privacy & Security > Automation)"
+    return 1
+  fi
+}
+
+cmd_terminal() {
+  local which=${1:-all} theme
+  theme=$(config_get POWERCLI_THEME)
+  if ! is_macos; then
+    if is_wsl; then
+      say "On Windows, run 'Set-PowerCliTheme $theme' in PowerShell to update Windows Terminal."
+    else
+      say "Set your terminal's font to '$FONT_FAMILY' (or run 'powercli config set glyphs ascii')."
+    fi
+    return 0
+  fi
+  case $which in
+    all)
+      setup_terminal_app "$theme" || true
+      setup_iterm "$theme"
+      ;;
+    terminal | terminal.app | apple) setup_terminal_app "$theme" ;;
+    iterm | iterm2) setup_iterm "$theme" ;;
+    *) die "usage: powercli terminal [all|terminal|iterm]" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ doctor
+cmd_doctor() {
+  local f found
+  say "${B}PowerCLI $(version)$R  ($POWERCLI_HOME)"
+  say "shell:   ${SHELL:-?}  (bash ${BASH_VERSION})"
+  if command -v git >/dev/null 2>&1; then ok "git: $(git --version)"; else warn "git not found: git segment disabled"; fi
+  command -v zsh >/dev/null 2>&1 && ok "zsh: $(zsh --version)"
+  if theme_file "$(config_get POWERCLI_THEME)" >/dev/null; then ok "theme: $(config_get POWERCLI_THEME)"; else warn "theme '$(config_get POWERCLI_THEME)' not found"; fi
+  found=
+  for f in "$HOME/.bashrc" "$HOME/.bash_profile" "${ZDOTDIR:-$HOME}/.zshrc"; do
+    if [ -f "$f" ] && grep -qF "$MARK_BEGIN" "$f"; then ok "enabled in $f"; found=1; fi
+  done
+  [ -n "$found" ] || warn "not enabled in any shell: run 'powercli init'"
+  if is_wsl; then
+    ok "WSL detected: fonts are provided by Windows Terminal"
+  elif font_installed; then ok "font: $FONT_FAMILY installed"; else
+    warn "font '$FONT_FAMILY' not found: run 'powercli font' or 'powercli config set glyphs ascii'"
+  fi
+  say "glyph test (you should see an arrow, a branch and a lock):"
+  printf '  \356\202\260  \356\202\240  \356\202\242\n'
+  printf '  '
+  preview "$(config_get POWERCLI_THEME)"
+}
+
+# --------------------------------------------------------------- uninstall
+cmd_uninstall() {
+  cmd_deinit
+  case $POWERCLI_HOME in
+    "$HOME"/*)
+      if [ "${1:-}" = --yes ] || [ "${1:-}" = -y ]; then :; else
+        printf 'Remove %s? [y/N] ' "$POWERCLI_HOME"
+        read -r a
+        case $a in y | Y | yes) ;; *) say "kept files"; return 0 ;; esac
+      fi
+      rm -rf "$POWERCLI_HOME"
+      rm -f "$HOME/.local/bin/powercli"
+      ok "removed $POWERCLI_HOME"
+      ;;
+    *)
+      say "System install at $POWERCLI_HOME. To remove the files run:"
+      say "  sudo '$POWERCLI_HOME/uninstall.sh'"
+      ;;
+  esac
+  say "${D}Your settings in $CONFIG_DIR were kept.$R"
+}
+
+usage() {
+  cat <<EOF
+${B}powercli$R $(version) — powerline-style prompt with git for bash and zsh
+
+${B}Usage:$R powercli <command> [args]
+
+  theme list               list themes with a preview
+  theme set NAME           switch theme (add --terminal to recolor your terminal)
+  theme preview [NAME]     show a sample prompt
+  config [list]            show settings
+  config set KEY VALUE     theme | glyphs (powerline|ascii) | segments | cwd-depth
+                           | newline (0|1) | git-untracked (0|1)
+  init [auto|bash|zsh]     enable the prompt in your shell rc files
+  deinit                   remove it from your shell rc files
+  font                     install the bundled '$FONT_FAMILY' font
+  terminal [all|terminal|iterm]
+                           set Terminal.app / iTerm2 font and colors (macOS)
+  doctor                   check your setup
+  uninstall [--yes]        remove PowerCLI
+  version                  print the version
+
+Segments: venv user host ssh cwd readonly git jobs time exit root
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case $cmd in
+  theme | themes) cmd_theme "$@" ;;
+  config) cmd_config "$@" ;;
+  glyphs) cmd_config set glyphs "${1:-powerline}" ;;
+  init) cmd_init "$@" ;;
+  deinit) cmd_deinit ;;
+  font | fonts) cmd_font ;;
+  terminal) cmd_terminal "$@" ;;
+  doctor) cmd_doctor ;;
+  uninstall) cmd_uninstall "$@" ;;
+  version | --version | -v) version ;;
+  help | --help | -h) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
