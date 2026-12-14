@@ -298,8 +298,12 @@ $lb = Wait-Until { $win.FindAll($Tree::Descendants, [System.Windows.Automation.C
 $lh = Get-Hwnd $lb
 $li = [int][PclE2E.W32]::SendMessageStr($lh, 0x01A2, [IntPtr](-1), 'Gruvbox')   # LB_FINDSTRINGEXACT
 Assert ($li -ge 0) "picker lists Gruvbox (index $li)"
-[void][PclE2E.W32]::SendMessage($lh, $LB_SETCURSEL, [IntPtr]$li, [IntPtr]::Zero)
-[void][PclE2E.W32]::SendMessage([PclE2E.W32]::GetParent($lh), $WM_COMMAND, [IntPtr]((1 -shl 16) -bor [PclE2E.W32]::GetDlgCtrlID($lh)), $lh)
+# Click the row like a mouse would (WM_LBUTTONDOWN/UP at the item's position).
+$ih = [int][PclE2E.W32]::SendMessage($lh, 0x01A1, [IntPtr]::Zero, [IntPtr]::Zero)   # LB_GETITEMHEIGHT
+$y = $li * $ih + [int]($ih / 2)
+$lp = [IntPtr](($y -shl 16) -bor 10)
+[void][PclE2E.W32]::PostMessage($lh, 0x0201, [IntPtr]1, $lp)   # WM_LBUTTONDOWN (MK_LBUTTON)
+[void][PclE2E.W32]::PostMessage($lh, 0x0202, [IntPtr]::Zero, $lp)   # WM_LBUTTONUP
 Assert ($null -ne (Find-In $win 'Retro groove*' 10)) 'picker shows the Gruvbox description after selecting it'
 Assert (Get-Toggle (Find-Check $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
 Assert (Get-Toggle (Find-Check $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
