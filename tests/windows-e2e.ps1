@@ -305,8 +305,9 @@ $lp = [IntPtr](($y -shl 16) -bor 10)
 [void][PclE2E.W32]::PostMessage($lh, 0x0201, [IntPtr]1, $lp)   # WM_LBUTTONDOWN (MK_LBUTTON)
 [void][PclE2E.W32]::PostMessage($lh, 0x0202, [IntPtr]::Zero, $lp)   # WM_LBUTTONUP
 Assert ($null -ne (Find-In $win 'Retro groove*' 10)) 'picker shows the Gruvbox description after selecting it'
-Assert (Get-Toggle (Find-Check $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
-Assert (Get-Toggle (Find-Check $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
+# WinForms check boxes don't answer BM_GETCHECK; their effect is verified after Apply below.
+Assert ($null -ne (Find-In $win 'Apply to WSL (1 distribution(s) found)' 10)) 'picker: found the WSL distribution'
+Assert ($null -ne (Find-In $win 'Apply colors and font to Windows Terminal*' 10)) 'picker: offers Windows Terminal'
 Start-Sleep -Milliseconds 500
 Save-Shot '7-theme-picker' $win
 Invoke-Button $win 'Apply'
