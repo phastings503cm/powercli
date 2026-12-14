@@ -30,6 +30,15 @@ Describe 'Themes' {
         $wxs = Get-Content (Join-Path $script:Repo 'packaging/windows/PowerCLI.wxs') -Raw
         foreach ($t in Get-PowerCliTheme) { $wxs | Should -Match ('ListItem Value="{0}"' -f $t.Name) }
     }
+    It 'exports every PowerCli command the Windows scripts call' {
+        $exported = (Get-Module PowerCliPrompt).ExportedFunctions.Keys
+        foreach ($f in Get-ChildItem (Join-Path $script:Repo 'src/windows/*.ps1')) {
+            $text = Get-Content -LiteralPath $f.FullName -Raw
+            foreach ($m in [regex]::Matches($text, '\b[A-Z][a-z]+-PowerCli[A-Za-z]+\b')) {
+                $exported | Should -Contain $m.Value -Because "$($f.Name) calls it"
+            }
+        }
+    }
     It 'maps xterm-256 indices to RGB' {
         (ConvertTo-PowerCliRgb 16) -join ',' | Should -Be '0,0,0'
         (ConvertTo-PowerCliRgb 231) -join ',' | Should -Be '255,255,255'

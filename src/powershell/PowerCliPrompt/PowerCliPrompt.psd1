@@ -12,7 +12,7 @@
         'Enable-PowerCliPrompt', 'Disable-PowerCliPrompt', 'Get-PowerCliPromptText', 'Get-PowerCliPreviewText',
         'Get-PowerCliConfig', 'Set-PowerCliConfig', 'Get-PowerCliTheme', 'Set-PowerCliTheme', 'Show-PowerCliThemes',
         'Show-PowerCliThemePicker', 'ConvertTo-PowerCliRgb', 'Get-PowerCliGitStatus',
-        'Get-PowerCliTerminalSettingsPath', 'Get-PowerCliTerminalScheme', 'Update-PowerCliWindowsTerminal', 'Remove-PowerCliWindowsTerminal',
+        'Get-PowerCliTerminalSettingsPath', 'Test-PowerCliWindowsTerminal', 'Get-PowerCliTerminalScheme', 'Update-PowerCliWindowsTerminal', 'Remove-PowerCliWindowsTerminal',
         'Get-PowerCliWslDistribution', 'Test-PowerCliWsl', 'Install-PowerCliWsl', 'Update-PowerCliWsl', 'Uninstall-PowerCliWsl',
         'Test-PowerCliFont', 'Install-PowerCliFont', 'Uninstall-PowerCliFont',
         'Get-PowerCliProfilePath', 'Install-PowerCliProfile', 'Uninstall-PowerCliProfile', 'Enable-PowerCliScriptExecution'
