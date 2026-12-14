@@ -1,0 +1,262 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    End-to-end Windows test (CI): drives the MSI wizard like a user with UI Automation,
+    then checks PowerShell, Windows Terminal and WSL, then uses the Theme Picker window.
+.PARAMETER Msi           path to the MSI
+.PARAMETER Distribution  WSL distribution that must receive the prompt
+.PARAMETER Shots         folder for screenshots
+#>
+param(
+    [Parameter(Mandatory)][string]$Msi,
+    [Parameter(Mandatory)][string]$Distribution,
+    [string]$Shots = (Join-Path (Get-Location) 'screenshots')
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+$A = [System.Windows.Automation.AutomationElement]
+$Tree = [System.Windows.Automation.TreeScope]
+New-Item -ItemType Directory -Force -Path $Shots | Out-Null
+$script:checks = 0
+
+function Assert([bool]$cond, [string]$what) {
+    if (-not $cond) { throw "ASSERTION FAILED: $what" }
+    $script:checks++
+    Write-Host "  ok - $what"
+}
+
+function Save-Shot([string]$name, $el) {
+    $r = if ($el) { $el.Current.BoundingRectangle } else { [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
+    $w = [int][math]::Max(1, $r.Width); $h = [int][math]::Max(1, $r.Height)
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size)
+    $bmp.Save((Join-Path $Shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+}
+
+function Wait-Until([scriptblock]$probe, [int]$seconds, [string]$what) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        $r = & $probe
+        if ($r) { return $r }
+        Start-Sleep -Milliseconds 400
+    }
+    Save-Shot ("timeout-" + ($what -replace '[^A-Za-z0-9]+', '-')) $null
+    throw "Timed out waiting for: $what"
+}
+
+function Get-Window([string]$title, [int]$seconds = 60) {
+    Wait-Until {
+        $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.Name -eq $title } | Select-Object -First 1
+    } $seconds "window '$title'"
+}
+
+function Find-In($root, [string]$namePattern, [int]$seconds = 30) {
+    Wait-Until {
+        $root.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { ($_.Current.Name -replace '&', '') -like $namePattern } | Select-Object -First 1
+    } $seconds "control '$namePattern'"
+}
+
+function Invoke-Button($root, [string]$name) {
+    $b = Find-In $root $name
+    Wait-Until { $b.Current.IsEnabled } 30 "button '$name' enabled" | Out-Null
+    $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Get-Toggle($el) {
+    $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On'
+}
+
+function Set-Toggle($el, [bool]$on) {
+    if ((Get-Toggle $el) -ne $on) { $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+}
+
+# The setup wizard's windows all share the title "PowerCLI Setup"; wait for a page by a control on it.
+function Wait-Page([string]$marker, [int]$seconds = 60) {
+    Wait-Until {
+        $w = $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.Name -eq 'PowerCLI Setup' }
+        foreach ($x in @($w)) {
+            $hit = $x.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                Where-Object { ($_.Current.Name -replace '&', '') -like $marker } | Select-Object -First 1
+            if ($hit) { return $x }
+        }
+        $null
+    } $seconds "setup page with '$marker'"
+}
+
+function Read-Json([string]$path) { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+
+# Run a bash snippet in the distribution. The snippet goes through a file because
+# Windows PowerShell 5.1 strips double quotes from native command arguments.
+function Invoke-Wsl([string]$script) {
+    $dir = Join-Path $env:TEMP 'pcl-e2e'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'run.sh'), ($script -replace "`r", '') + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    $prev = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    try { $out = & wsl.exe -d $Distribution --cd $dir --exec bash ./run.sh 2>&1 }
+    finally { [Console]::OutputEncoding = $prev }
+    return (($out | ForEach-Object { "$_" }) -join "`n").Replace([string][char]0, '')
+}
+
+# ------------------------------------------------------------------ setup
+$wtDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal'
+$wtSettings = Join-Path $wtDir 'settings.json'
+New-Item -ItemType Directory -Force -Path $wtDir | Out-Null
+# A settings.json like the one Windows Terminal writes on first start.
+@"
+{
+    "`$help": "https://aka.ms/terminal-documentation",
+    "`$schema": "https://aka.ms/terminal-profiles-schema",
+    "actions": [ { "command": { "action": "copy", "singleLine": false }, "id": "User.copy.644BA8F2", "keys": "ctrl+c" } ],
+    "copyFormatting": "none",
+    "copyOnSelect": false,
+    "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+    "profiles":
+    {
+        "defaults": {},
+        "list":
+        [
+            { "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "hidden": false, "name": "Windows PowerShell" },
+            { "commandline": "%SystemRoot%\\System32\\cmd.exe", "guid": "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}", "hidden": false, "name": "Command Prompt" },
+            { "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}", "hidden": false, "name": "PowerShell", "source": "Windows.Terminal.PowershellCore" },
+            { "guid": "{1e5a4c0d-6f2b-5b0e-9d43-6b8c2d1f0a11}", "hidden": false, "name": "$Distribution", "source": "Windows.Terminal.Wsl" }
+        ]
+    },
+    // comment written by a user
+    "schemes": [],
+    "themes": []
+}
+"@ | Set-Content -LiteralPath $wtSettings -Encoding UTF8
+
+Write-Host 'Precondition: WSL is installed with a distribution'
+$lxss = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue
+Assert ($null -ne $lxss -and $lxss.PSObject.Properties['DefaultDistribution']) 'HKCU Lxss has a DefaultDistribution (what the MSI looks for)'
+Assert ((Invoke-Wsl 'echo hello') -match 'hello') "wsl.exe runs commands in $Distribution"
+
+# ------------------------------------------------------- the MSI wizard
+Write-Host 'Running the installer UI'
+$log = Join-Path $Shots 'msi-install.log'
+$proc = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$Msi`"", '/l*v', "`"$log`""
+
+$page = Wait-Page '*Next*' 120
+Save-Shot '1-welcome' $page
+Invoke-Button $page 'Next'
+
+$page = Wait-Page '*accept the terms*'
+Save-Shot '2-license' $page
+Set-Toggle (Find-In $page '*accept the terms*') $true
+Invoke-Button $page 'Next'
+
+$page = Wait-Page '*Choose a theme and integrations*'
+Write-Host 'Options page'
+$chkPwsh = Find-In $page 'PowerShell prompt*'
+$chkPolicy = Find-In $page 'Allow profile scripts*'
+$chkWt = Find-In $page 'Windows Terminal:*'
+$chkFont = Find-In $page 'Install the MesloLGS NF*'
+$chkWsl = Find-In $page 'WSL: install the bash/zsh*'
+Assert (Get-Toggle $chkPwsh) 'PowerShell checkbox is ticked by default'
+Assert (Get-Toggle $chkPolicy) 'execution policy checkbox is ticked by default'
+Assert (Get-Toggle $chkWt) 'Windows Terminal checkbox is ticked by default'
+Assert (Get-Toggle $chkFont) 'font checkbox is ticked by default'
+Assert ($chkWsl.Current.IsEnabled) 'WSL checkbox is enabled because WSL was detected'
+Assert (Get-Toggle $chkWsl) 'WSL checkbox is ticked because WSL was detected'
+Assert ($null -ne (Find-In $page 'WSL detected*' 5)) "'WSL detected' message is shown"
+# Pick Nord from the theme drop-down with the keyboard, like a user (fires the change event).
+$comboBox = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+    Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox } | Select-Object -First 1
+Assert ($null -ne $comboBox) 'theme drop-down exists'
+$comboBox.SetFocus()
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+[System.Windows.Forms.SendKeys]::SendWait('n')
+Start-Sleep -Milliseconds 500
+$val = try { $comboBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+       catch { (@($comboBox.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()) | Select-Object -First 1).Current.Name }
+Write-Host "    theme drop-down shows: $val"
+Assert ($val -eq 'Nord') "theme drop-down set to Nord (got '$val')"
+Save-Shot '3-options' $page
+Invoke-Button $page 'Next'
+
+$page = Wait-Page '*Change*'
+Save-Shot '4-folder' $page
+Invoke-Button $page 'Next'
+
+$page = Wait-Page 'Install'
+Save-Shot '5-ready' $page
+Invoke-Button $page 'Install'
+
+$page = Wait-Page 'Finish' 600
+Save-Shot '6-finished' $page
+Invoke-Button $page 'Finish'
+$proc.WaitForExit(120000) | Out-Null
+Assert ($proc.ExitCode -eq 0) "msiexec exit code 0 (got $($proc.ExitCode))"
+
+Write-Host 'Per-user install log:'
+Get-Content (Join-Path $env:LOCALAPPDATA 'PowerCLI\install.log') | ForEach-Object { "    $_" }
+
+# ------------------------------------------------------- verify results
+Write-Host 'Theme'
+Assert ((Get-ItemProperty 'HKCU:\Software\PowerCLI').Theme -eq 'nord') 'theme picked in the drop-down (nord) was saved'
+
+Write-Host 'PowerShell'
+$doc = [Environment]::GetFolderPath('MyDocuments')
+foreach ($p in 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1', 'PowerShell\Microsoft.PowerShell_profile.ps1') {
+    Assert (Select-String -LiteralPath (Join-Path $doc $p) -SimpleMatch '>>> powercli >>>' -Quiet) "profile updated: $p"
+}
+& powershell.exe -NoLogo -Command 'if ((prompt) -match [char]0xE0B0) { exit 0 } else { exit 1 }'
+Assert ($LASTEXITCODE -eq 0) 'new Windows PowerShell 5.1 session shows the powerline prompt'
+if (Get-Command pwsh -ErrorAction SilentlyContinue) {
+    & pwsh -NoLogo -Command 'if ((prompt) -match [char]0xE0B0) { exit 0 } else { exit 1 }'
+    Assert ($LASTEXITCODE -eq 0) 'new PowerShell 7 session shows the powerline prompt'
+}
+
+Write-Host 'Windows Terminal'
+$s = Read-Json $wtSettings
+$byName = @{}; foreach ($p in $s.profiles.list) { $byName[$p.name] = $p }
+Assert (@($s.schemes | Where-Object name -eq 'PowerCLI Nord').Count -eq 1) 'settings.json has the PowerCLI Nord scheme'
+foreach ($n in 'Windows PowerShell', 'PowerShell', $Distribution) {
+    Assert ($byName[$n].colorScheme -eq 'PowerCLI Nord') "profile '$n' uses PowerCLI Nord"
+    Assert ($byName[$n].font.face -eq 'MesloLGS NF') "profile '$n' uses MesloLGS NF"
+}
+Assert ($null -eq $byName['Command Prompt'].PSObject.Properties['colorScheme']) 'Command Prompt profile left alone'
+Assert (Test-Path "$wtSettings.powercli.bak") 'settings.json was backed up'
+Assert (Test-Path (Join-Path $wtDir 'Fragments\PowerCLI\powercli.json')) 'scheme fragment installed'
+Assert ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties['MesloLGS NF Regular (TrueType)']) 'font registered for the user'
+
+Write-Host 'WSL'
+Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'nord') "WSL ${Distribution}: powercli installed with theme nord"
+Assert ((Invoke-Wsl 'grep -c ">>> powercli >>>" ~/.bashrc') -match '^1') "WSL ${Distribution}: ~/.bashrc loads the prompt"
+$ps1 = Invoke-Wsl 'mkdir -p /tmp/demo && cd /tmp/demo && POWERCLI_FORCE=1 . ~/.local/share/powercli/powercli.sh && _pcl_prompt && printf %s "$_pcl_ps1" | sed "s/\x1b\[[0-9;]*m//g" | tr -d "\001\002"'
+Write-Host "    WSL prompt: $ps1"
+Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: prompt renders with path and powerline arrows"
+
+# -------------------------------------------------- theme picker window
+Write-Host 'Theme Picker'
+$picker = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$env:ProgramFiles\PowerCLI\scripts\ThemePicker.ps1`""
+$win = Get-Window 'PowerCLI Theme Picker' 90
+$entry = Find-In $win 'Gruvbox'
+$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+Assert (Get-Toggle (Find-In $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
+Assert (Get-Toggle (Find-In $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
+Start-Sleep -Milliseconds 500
+Save-Shot '7-theme-picker' $win
+Invoke-Button $win 'Apply'
+$status = Find-In $win "Theme 'Gruvbox' applied*" 180
+Save-Shot '8-theme-picker-applied' $win
+Invoke-Button $win 'Close'
+$picker.WaitForExit(30000) | Out-Null
+
+Assert ((Get-ItemProperty 'HKCU:\Software\PowerCLI').Theme -eq 'gruvbox') 'picker saved gruvbox'
+$s = Read-Json $wtSettings
+Assert ((@($s.profiles.list | Where-Object name -eq $Distribution))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal WSL profile'
+Assert ((@($s.profiles.list | Where-Object name -eq 'Windows PowerShell'))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal PowerShell profile'
+Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'gruvbox') "picker switched WSL $Distribution to gruvbox"
+& powershell.exe -NoLogo -Command 'if ((Get-PowerCliConfig).POWERCLI_THEME -eq "gruvbox") { exit 0 } else { exit 1 }'
+Assert ($LASTEXITCODE -eq 0) 'new PowerShell session uses gruvbox'
+
+Write-Host "All $script:checks checks passed."
