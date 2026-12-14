@@ -14,6 +14,19 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+# Windows Installer dialogs expose plain Win32 controls (no UIA patterns), so they are
+# driven with the same window messages a mouse/keyboard would generate.
+Add-Type -Namespace PclE2E -Name W32 -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageStr(IntPtr h, uint m, IntPtr w, string l);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+'@
+$BM_GETCHECK = 0x00F0; $BM_CLICK = 0x00F5
+$CB_GETCURSEL = 0x0147; $CB_SETCURSEL = 0x014E; $CB_FINDSTRINGEXACT = 0x0158; $CB_GETLBTEXT = 0x0148
+$WM_COMMAND = 0x0111; $CBN_SELCHANGE = 1; $LB_SETCURSEL = 0x0186
+function Get-Hwnd($el) { [IntPtr]$el.Current.NativeWindowHandle }
 $A = [System.Windows.Automation.AutomationElement]
 $Tree = [System.Windows.Automation.TreeScope]
 New-Item -ItemType Directory -Force -Path $Shots | Out-Null
@@ -70,7 +83,12 @@ function Find-In($root, [string]$namePattern, [int]$seconds = 30, $Type = $null)
 function Find-InCore($root, [string]$namePattern, [int]$seconds, $Type) {
     Wait-Until {
         $root.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-            Where-Object { ($_.Current.Name -replace '&', '') -like $namePattern -and ($null -eq $Type -or $_.Current.ControlType -eq $Type) } |
+            Where-Object {
+                ($_.Current.Name -replace '&', '') -like $namePattern -and (
+                    $null -eq $Type -or
+                    ($Type -is [string] -and ($_.Current.ClassName -match $Type -or $_.Current.ControlType.ProgrammaticName -match $Type)) -or
+                    ($Type -isnot [string] -and $_.Current.ControlType -eq $Type))
+            } |
             Select-Object -First 1
     } $seconds "control '$namePattern'"
 }
@@ -85,26 +103,23 @@ function Get-Pattern($el, $pattern) {
 function Push-Control($el) {
     $inv = Get-Pattern $el ([System.Windows.Automation.InvokePattern]::Pattern)
     if ($inv) { $inv.Invoke(); return }
-    $el.SetFocus()
-    Start-Sleep -Milliseconds 200
-    [System.Windows.Forms.SendKeys]::SendWait(' ')
+    [void][PclE2E.W32]::PostMessage((Get-Hwnd $el), $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 
 function Invoke-Button($root, [string]$name) {
-    $b = Find-In $root $name 30 ([System.Windows.Automation.ControlType]::Button)
+    $b = Find-In $root $name 30 'Button'
     Wait-Until { $b.Current.IsEnabled } 30 "button '$name' enabled" | Out-Null
     Push-Control $b
 }
 
 function Find-Check($root, [string]$name, [int]$seconds = 30) {
-    Find-In $root $name $seconds ([System.Windows.Automation.ControlType]::CheckBox)
+    Find-In $root $name $seconds 'Button'
 }
 
 function Get-Toggle($el) {
     $t = Get-Pattern $el ([System.Windows.Automation.TogglePattern]::Pattern)
     if ($t) { return ($t.Current.ToggleState -eq 'On') }
-    $l = Get-Pattern $el ([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
-    return (($l.Current.State -band 0x10) -ne 0)   # STATE_SYSTEM_CHECKED
+    return ([int][PclE2E.W32]::SendMessage((Get-Hwnd $el), $BM_GETCHECK, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1)
 }
 
 function Set-Toggle($el, [bool]$on) {
@@ -206,19 +221,18 @@ Assert (Get-Toggle $chkFont) 'font checkbox is ticked by default'
 Assert ($chkWsl.Current.IsEnabled) 'WSL checkbox is enabled because WSL was detected'
 Assert (Get-Toggle $chkWsl) 'WSL checkbox is ticked because WSL was detected'
 Assert ($null -ne (Find-In $page 'WSL detected*' 5)) "'WSL detected' message is shown"
-# Pick Nord from the theme drop-down with the keyboard, like a user (fires the change event).
+# Pick Nord from the theme drop-down: select it and send CBN_SELCHANGE, as a mouse pick does.
 $comboBox = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-    Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox } | Select-Object -First 1
+    Where-Object { $_.Current.ClassName -eq 'ComboBox' -or $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox } | Select-Object -First 1
 Assert ($null -ne $comboBox) 'theme drop-down exists'
-$comboBox.SetFocus()
-Start-Sleep -Milliseconds 300
-[System.Windows.Forms.SendKeys]::SendWait('{HOME}')
-[System.Windows.Forms.SendKeys]::SendWait('n')
+$h = Get-Hwnd $comboBox
+$idx = [int][PclE2E.W32]::SendMessageStr($h, $CB_FINDSTRINGEXACT, [IntPtr](-1), 'Nord')
+Assert ($idx -ge 0) "drop-down lists the Nord theme (index $idx)"
+[void][PclE2E.W32]::SendMessage($h, $CB_SETCURSEL, [IntPtr]$idx, [IntPtr]::Zero)
+$id = [PclE2E.W32]::GetDlgCtrlID($h)
+[void][PclE2E.W32]::SendMessage([PclE2E.W32]::GetParent($h), $WM_COMMAND, [IntPtr](($CBN_SELCHANGE -shl 16) -bor $id), $h)
 Start-Sleep -Milliseconds 500
-$val = try { $comboBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
-       catch { (@($comboBox.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()) | Select-Object -First 1).Current.Name }
-Write-Host "    theme drop-down shows: $val"
-Assert ($val -eq 'Nord') "theme drop-down set to Nord (got '$val')"
+Assert ([int][PclE2E.W32]::SendMessage($h, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero) -eq $idx) 'theme drop-down shows Nord'
 Save-Shot '3-options' $page
 Invoke-Button $page 'Next'
 
@@ -279,8 +293,13 @@ Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: 
 Write-Host 'Theme Picker'
 $picker = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$env:ProgramFiles\PowerCLI\scripts\ThemePicker.ps1`""
 $win = Get-Window 'PowerCLI Theme Picker' 90
-$entry = Find-In $win 'Gruvbox' 30 ([System.Windows.Automation.ControlType]::ListItem)
-$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+$entry = Find-In $win 'Gruvbox' 30 'ListItem'
+$sel = Get-Pattern $entry ([System.Windows.Automation.SelectionItemPattern]::Pattern)
+if ($sel) { $sel.Select() }
+else {
+    $lb = $win.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match 'LISTBOX' } | Select-Object -First 1
+    [void][PclE2E.W32]::SendMessage((Get-Hwnd $lb), $LB_SETCURSEL, [IntPtr]2, [IntPtr]::Zero)
+}
 Assert (Get-Toggle (Find-Check $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
 Assert (Get-Toggle (Find-Check $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
 Start-Sleep -Milliseconds 500
