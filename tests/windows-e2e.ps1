@@ -53,7 +53,21 @@ function Get-Window([string]$title, [int]$seconds = 60) {
     } $seconds "window '$title'"
 }
 
+function Show-Tree($root) {
+    Write-Host '    --- UI Automation tree ---'
+    foreach ($e in $root.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        $c = $e.Current
+        $pats = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.Pattern', '' }) -join ','
+        Write-Host ("    {0,-22} class={1,-12} name='{2}' enabled={3} patterns={4}" -f $c.ControlType.ProgrammaticName, $c.ClassName, $c.Name, $c.IsEnabled, $pats)
+    }
+}
+
 function Find-In($root, [string]$namePattern, [int]$seconds = 30, $Type = $null) {
+    try { Find-InCore $root $namePattern $seconds $Type }
+    catch { Show-Tree $root; throw }
+}
+
+function Find-InCore($root, [string]$namePattern, [int]$seconds, $Type) {
     Wait-Until {
         $root.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
             Where-Object { ($_.Current.Name -replace '&', '') -like $namePattern -and ($null -eq $Type -or $_.Current.ControlType -eq $Type) } |
