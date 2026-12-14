@@ -53,25 +53,51 @@ function Get-Window([string]$title, [int]$seconds = 60) {
     } $seconds "window '$title'"
 }
 
-function Find-In($root, [string]$namePattern, [int]$seconds = 30) {
+function Find-In($root, [string]$namePattern, [int]$seconds = 30, $Type = $null) {
     Wait-Until {
         $root.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-            Where-Object { ($_.Current.Name -replace '&', '') -like $namePattern } | Select-Object -First 1
+            Where-Object { ($_.Current.Name -replace '&', '') -like $namePattern -and ($null -eq $Type -or $_.Current.ControlType -eq $Type) } |
+            Select-Object -First 1
     } $seconds "control '$namePattern'"
 }
 
+function Get-Pattern($el, $pattern) {
+    $out = $null
+    if ($el.TryGetCurrentPattern($pattern, [ref]$out)) { return $out }
+    return $null
+}
+
+# Activate a control: UIA Invoke when supported, else focus + Space (what a keyboard user does).
+function Push-Control($el) {
+    $inv = Get-Pattern $el ([System.Windows.Automation.InvokePattern]::Pattern)
+    if ($inv) { $inv.Invoke(); return }
+    $el.SetFocus()
+    Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait(' ')
+}
+
 function Invoke-Button($root, [string]$name) {
-    $b = Find-In $root $name
+    $b = Find-In $root $name 30 ([System.Windows.Automation.ControlType]::Button)
     Wait-Until { $b.Current.IsEnabled } 30 "button '$name' enabled" | Out-Null
-    $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Push-Control $b
+}
+
+function Find-Check($root, [string]$name, [int]$seconds = 30) {
+    Find-In $root $name $seconds ([System.Windows.Automation.ControlType]::CheckBox)
 }
 
 function Get-Toggle($el) {
-    $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On'
+    $t = Get-Pattern $el ([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($t) { return ($t.Current.ToggleState -eq 'On') }
+    $l = Get-Pattern $el ([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+    return (($l.Current.State -band 0x10) -ne 0)   # STATE_SYSTEM_CHECKED
 }
 
 function Set-Toggle($el, [bool]$on) {
-    if ((Get-Toggle $el) -ne $on) { $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+    if ((Get-Toggle $el) -eq $on) { return }
+    $t = Get-Pattern $el ([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($t) { $t.Toggle() } else { Push-Control $el }
+    Wait-Until { (Get-Toggle $el) -eq $on } 10 "checkbox '$($el.Current.Name)' = $on" | Out-Null
 }
 
 # The setup wizard's windows all share the title "PowerCLI Setup"; wait for a page by a control on it.
@@ -149,16 +175,16 @@ Invoke-Button $page 'Next'
 
 $page = Wait-Page '*accept the terms*'
 Save-Shot '2-license' $page
-Set-Toggle (Find-In $page '*accept the terms*') $true
+Set-Toggle (Find-Check $page '*accept the terms*') $true
 Invoke-Button $page 'Next'
 
 $page = Wait-Page '*Choose a theme and integrations*'
 Write-Host 'Options page'
-$chkPwsh = Find-In $page 'PowerShell prompt*'
-$chkPolicy = Find-In $page 'Allow profile scripts*'
-$chkWt = Find-In $page 'Windows Terminal:*'
-$chkFont = Find-In $page 'Install the MesloLGS NF*'
-$chkWsl = Find-In $page 'WSL: install the bash/zsh*'
+$chkPwsh = Find-Check $page 'PowerShell prompt*'
+$chkPolicy = Find-Check $page 'Allow profile scripts*'
+$chkWt = Find-Check $page 'Windows Terminal:*'
+$chkFont = Find-Check $page 'Install the MesloLGS NF*'
+$chkWsl = Find-Check $page 'WSL: install the bash/zsh*'
 Assert (Get-Toggle $chkPwsh) 'PowerShell checkbox is ticked by default'
 Assert (Get-Toggle $chkPolicy) 'execution policy checkbox is ticked by default'
 Assert (Get-Toggle $chkWt) 'Windows Terminal checkbox is ticked by default'
@@ -239,10 +265,10 @@ Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: 
 Write-Host 'Theme Picker'
 $picker = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$env:ProgramFiles\PowerCLI\scripts\ThemePicker.ps1`""
 $win = Get-Window 'PowerCLI Theme Picker' 90
-$entry = Find-In $win 'Gruvbox'
+$entry = Find-In $win 'Gruvbox' 30 ([System.Windows.Automation.ControlType]::ListItem)
 $entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-Assert (Get-Toggle (Find-In $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
-Assert (Get-Toggle (Find-In $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
+Assert (Get-Toggle (Find-Check $win 'Apply to WSL*')) 'picker: WSL option ticked (distribution found)'
+Assert (Get-Toggle (Find-Check $win 'Apply colors and font to Windows Terminal*')) 'picker: Windows Terminal option ticked'
 Start-Sleep -Milliseconds 500
 Save-Shot '7-theme-picker' $win
 Invoke-Button $win 'Apply'
