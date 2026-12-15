@@ -180,8 +180,14 @@ if ($Terminal) {
         Write-Host "    $f -> $names"
     }
     Save-Shot '0-windows-terminal-before' $null
-    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Process -Id $wtProc.Id -Force -ErrorAction SilentlyContinue   # only the Terminal we started
     Start-Sleep -Seconds 2
+    Write-Host '    WSL registrations seen by Windows Terminal generators:'
+    Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object {
+        $k = Get-ItemProperty $_.PSPath
+        Write-Host "      $($_.PSChildName) name=$($k.DistributionName) state=$($k.State) version=$($k.Version) modern=$($k.Modern) flags=$($k.Flags)"
+    }
+    Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows Terminal\Fragments" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      fragment: $($_.FullName)" }
     Copy-Item -LiteralPath $wtSettings (Join-Path $Shots 'settings-before.json')
     Assert $true "Windows Terminal $((Get-Item $Terminal).VersionInfo.ProductVersion) wrote its own settings.json"
 } else {
@@ -313,9 +319,10 @@ Assert ($null -eq $byName['Command Prompt'].PSObject.Properties['colorScheme']) 
 if ($Terminal) {
     Copy-Item -LiteralPath $wtSettings (Join-Path $Shots 'settings-after-install.json')
     # Reopen the real Terminal: a PowerShell tab and a WSL tab, and check it accepted the file.
-    Start-Process -FilePath $Terminal -ArgumentList '-p', '"Windows PowerShell"', ';', 'new-tab', '-p', "`"$Distribution`"" | Out-Null
+    $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
+    $wtProc2 = Start-Process -FilePath $Terminal -PassThru -ArgumentList '-p', '"Windows PowerShell"', ';', 'new-tab', '-p', "`"$Distribution`""
     $wtWin = Wait-Until {
-        $ids = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $ids = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | ForEach-Object Id)
         $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
             Where-Object { $ids -contains $_.Current.ProcessId } | Select-Object -First 1
     } 60 'Windows Terminal window'
@@ -329,7 +336,7 @@ if ($Terminal) {
     Assert ($null -eq $warn) 'Windows Terminal loads the updated settings.json without errors'
     $texts = ($wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
     Assert ($texts -match [regex]::Escape($Distribution)) "Windows Terminal opened a '$Distribution' tab"
-    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force
 }
 Assert (Test-Path "$wtSettings.powercli.bak") 'settings.json was backed up'
 Assert (Test-Path (Join-Path $wtDir 'Fragments\PowerCLI\powercli.json')) 'scheme fragment installed'

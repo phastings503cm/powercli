@@ -181,6 +181,24 @@ Describe 'Windows Terminal settings' {
         $u.font.size | Should -Be 11
         $u.font.PSObject.Properties['face'] | Should -BeNullOrEmpty
     }
+    It 'computes the same profile GUIDs Windows Terminal generates' {
+        InModuleScope PowerCliPrompt {
+            Get-PclTerminalProfileGuid 'Ubuntu' | Should -Be '{2c4de342-38b7-51cf-b940-2309a097f518}'
+            Get-PclTerminalProfileGuid 'Windows PowerShell' | Should -Be '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+        }
+    }
+    It 'adds a profile for a WSL distribution Terminal has none for, without duplicating existing ones' {
+        Mock -ModuleName PowerCliPrompt Get-PowerCliWslDistribution { @('Ubuntu', 'Ubuntu-24.04') }
+        Update-PowerCliWindowsTerminal -Theme nord -SettingsPath $script:Settings -SkipFragment
+        Update-PowerCliWindowsTerminal -Theme nord -SettingsPath $script:Settings -SkipFragment
+        $s = Get-Content -LiteralPath $script:Settings -Raw | ConvertFrom-Json
+        @($s.profiles.list | Where-Object name -eq 'Ubuntu').Count | Should -Be 1
+        $n = @($s.profiles.list | Where-Object name -eq 'Ubuntu-24.04')
+        $n.Count | Should -Be 1
+        $n[0].commandline | Should -Be 'wsl.exe -d Ubuntu-24.04'
+        $n[0].guid | Should -Match '^\{[0-9a-f-]{36}\}$'
+        $n[0].colorScheme | Should -Be 'PowerCLI Nord'
+    }
     AfterEach { Remove-Item "$($script:Settings).powercli.bak" -ErrorAction SilentlyContinue }
 }
 

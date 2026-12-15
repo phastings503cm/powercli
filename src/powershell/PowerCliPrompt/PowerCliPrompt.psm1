@@ -591,6 +591,46 @@ function Test-PclTargetProfile {
     return $false
 }
 
+# The GUID Windows Terminal itself gives a generated profile (UUIDv5 of the UTF-16LE name in the
+# Terminal profile namespace), e.g. 'Ubuntu' -> {2c4de342-38b7-51cf-b940-2309a097f518}. Using it means
+# a profile we add merges with the one Terminal generates later instead of duplicating it.
+function Get-PclTerminalProfileGuid {
+    param([Parameter(Mandatory)][string]$Name)
+    $ns = [byte[]](0x2b, 0xde, 0x4a, 0x90, 0xd0, 0x5f, 0x40, 0x1c, 0x94, 0x92, 0xe4, 0x08, 0x84, 0xea, 0xd1, 0xd8)
+    $data = $ns + [Text.Encoding]::Unicode.GetBytes($Name)
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try { $h = $sha.ComputeHash([byte[]]$data) } finally { $sha.Dispose() }
+    $h[6] = ($h[6] -band 0x0F) -bor 0x50
+    $h[8] = ($h[8] -band 0x3F) -bor 0x80
+    $hex = -join ($h[0..15] | ForEach-Object { $_.ToString('x2') })
+    return '{' + $hex.Substring(0, 8) + '-' + $hex.Substring(8, 4) + '-' + $hex.Substring(12, 4) + '-' + $hex.Substring(16, 4) + '-' + $hex.Substring(20, 12) + '}'
+}
+
+# Adds a Windows Terminal profile for each WSL distribution that has none (imported distributions
+# get no generated profile). Returns the new profiles.
+function Get-PclMissingWslProfile {
+    param([object[]]$List, [string[]]$Distribution)
+    $new = @()
+    foreach ($d in $Distribution) {
+        if (-not $d) { continue }
+        $guid = Get-PclTerminalProfileGuid $d
+        $has = @($List | Where-Object {
+                ($_.PSObject.Properties['guid'] -and [string]$_.guid -eq $guid) -or
+                ($_.PSObject.Properties['name'] -and [string]$_.name -eq $d) -or
+                ($_.PSObject.Properties['commandline'] -and [string]$_.commandline -match ('(?i)wsl(\.exe)?\s.*(-d|--distribution)\s+"?' + [regex]::Escape($d) + '"?(\s|$)'))
+            }).Count -gt 0
+        if ($has) { continue }
+        $new += [pscustomobject]@{
+            guid              = $guid
+            name              = $d
+            commandline       = 'wsl.exe -d ' + $(if ($d -match '\s') { '"' + $d + '"' } else { $d })
+            startingDirectory = '~'
+            hidden            = $false
+        }
+    }
+    return $new
+}
+
 function Read-PclJsonFile {
     param([string]$Path)
     $raw = [IO.File]::ReadAllText($Path)
@@ -647,6 +687,14 @@ function Update-PowerCliWindowsTerminal {
         $list = if ($settings.profiles -is [array]) { $settings.profiles }
         elseif ($settings.profiles.PSObject.Properties['list']) { @($settings.profiles.list) }
         else { @() }
+        if ($settings.profiles -isnot [array]) {
+            $added = @(Get-PclMissingWslProfile -List $list -Distribution @(Get-PowerCliWslDistribution))
+            if ($added.Count -gt 0) {
+                $list = @($list) + $added
+                Set-PclProperty $settings.profiles 'list' ([object[]]$list)
+                Write-Verbose ("Windows Terminal: added WSL profile(s): " + (($added | ForEach-Object { $_.name }) -join ', '))
+            }
+        }
         $matched = 0
         foreach ($p in $list) {
             if (-not (Test-PclTargetProfile $p)) { continue }
