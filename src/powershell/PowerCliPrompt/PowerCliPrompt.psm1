@@ -792,19 +792,20 @@ function Invoke-PclWslStdin {
     foreach ($a in @($Distribution) + @($Arguments)) {
         if ($a -notmatch '^[A-Za-z0-9_./=:+-]+$') { throw "Invoke-PclWslStdin: unsupported argument '$a'" }
     }
+    if ($InputFile -match '"') { throw 'Invoke-PclWslStdin: unsupported file name' }
+    # cmd.exe "<" hands wsl.exe the file itself as stdin: byte-exact (a .NET stdin pipe would
+    # start with a UTF-8 byte order mark on some systems).
+    $wslCmd = (@('wsl.exe', '-d', $Distribution, '--exec') + @($Arguments)) -join ' '
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'wsl.exe'
-    $psi.Arguments = (@('-d', $Distribution, '--exec') + @($Arguments)) -join ' '
+    $psi.FileName = "$env:SystemRoot\System32\cmd.exe"
+    $psi.Arguments = '/d /s /c "' + $wslCmd + ' < "' + $InputFile + '""'
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
     $errTask = $proc.StandardError.ReadToEndAsync()
     $outTask = $proc.StandardOutput.ReadToEndAsync()
-    $fs = [IO.File]::OpenRead($InputFile)
-    try { $fs.CopyTo($proc.StandardInput.BaseStream) } finally { $fs.Dispose(); $proc.StandardInput.Close() }
     $proc.WaitForExit()
     foreach ($l in (($outTask.Result + "`n" + $errTask.Result) -replace [string][char]0, '') -split "`r?`n") {
         if ($l.Trim()) { Write-Verbose "[$Distribution] $l" }

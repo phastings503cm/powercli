@@ -139,20 +139,21 @@ jobs:
           - os: windows-2025
             label: Windows Server 2025
             arch: x64
-            wsl-version: 2
+            wsl: Ubuntu-24.04
+          # No WSL here (WSL 1 cannot run Linux binaries on this ARM runner, and it has no
+          # virtualization for WSL 2): this checks the installer on a Windows 11 machine without WSL.
           - os: windows-11-arm
             label: Windows 11
             arch: arm64
-            wsl-version: 1
+            wsl: ''
+
     steps:
       - uses: actions/checkout@v4
       - name: Install a WSL distribution
-        id: wsl
-        continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+        if: matrix.wsl != ''
         uses: Vampire/setup-wsl@v5
         with:
-          distribution: Ubuntu-24.04
-          wsl-version: ${{ matrix.wsl-version }}
+          distribution: ${{ matrix.wsl }}
       - name: Get the real Windows Terminal (Microsoft's unpackaged release)
         shell: pwsh
         env:
@@ -169,9 +170,8 @@ jobs:
       - name: Run the installer wizard, then check PowerShell, Windows Terminal, WSL and the Theme Picker
         shell: powershell
         env:
-          WSL_DISTRO: ${{ steps.wsl.outcome == 'success' && 'Ubuntu-24.04' || '' }}
+          WSL_DISTRO: ${{ matrix.wsl }}
         run: |
-          if (-not $env:WSL_DISTRO) { Write-Host 'WSL could not be set up on this runner: checking the installer handles a machine without WSL.' }
           ./tests/windows-e2e.ps1 -Msi (Resolve-Path dist/PowerCLI-0.0.0-x64.msi).Path -Distribution "$env:WSL_DISTRO" -Terminal $env:WT_EXE -Shots "$PWD\screenshots"
       - uses: actions/upload-artifact@v4
         if: always()

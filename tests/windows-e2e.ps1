@@ -156,23 +156,23 @@ function Read-Json([string]$path) {
 # Run a bash snippet in the distribution. The snippet goes through a file because
 # Windows PowerShell 5.1 strips double quotes from native command arguments.
 function Invoke-Wsl([string]$script) {
-    # The script goes in on stdin, so this works even when the distribution cannot see Windows drives.
+    # The script goes in on stdin (cmd.exe "<", byte-exact), so this works even when the
+    # distribution cannot see Windows drives.
+    $f = Join-Path $env:TEMP 'pcl-e2e-run.sh'
+    [IO.File]::WriteAllText($f, ($script -replace "`r", '') + "`n", (New-Object System.Text.UTF8Encoding($false)))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'wsl.exe'
-    $psi.Arguments = "-d $Distribution --exec bash -s"   # wsl.exe takes these literally: no quotes
+    $psi.FileName = "$env:SystemRoot\System32\cmd.exe"
+    $psi.Arguments = '/d /s /c "wsl.exe -d ' + $Distribution + ' --exec bash -s < "' + $f + '""'
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.CreateNoWindow = $true
     $p = [System.Diagnostics.Process]::Start($psi)
     $errTask = $p.StandardError.ReadToEndAsync()
     $outTask = $p.StandardOutput.ReadToEndAsync()
-    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes(($script -replace "`r", '') + "`n")
-    $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-    $p.StandardInput.Close()
     $p.WaitForExit()
     $res = ($outTask.Result.TrimEnd("`r", "`n")).Replace([string][char]0, '')
-    if ($env:PCL_E2E_DEBUG -or -not $res) {
+    if (-not $res) {
         Write-Host "    [Invoke-Wsl] exit=$($p.ExitCode) stdout=<$($outTask.Result)> stderr=<$(($errTask.Result).Replace([string][char]0, ''))>"
     }
     return $res
@@ -421,5 +421,19 @@ Assert ((@($s.profiles.list | Where-Object name -eq 'Windows PowerShell'))[0].co
 if ($HasWsl) { Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'gruvbox') "picker switched WSL $Distribution to gruvbox" }
 & powershell.exe -NoLogo -Command 'if ((Get-PowerCliConfig).POWERCLI_THEME -eq ''gruvbox'') { exit 0 } else { exit 1 }'
 Assert ($LASTEXITCODE -eq 0) 'new PowerShell session uses gruvbox'
+
+# ------------------------------- WSL that cannot see Windows drives (automount off)
+if ($HasWsl) {
+    Write-Host 'WSL without Windows drives'
+    Invoke-Wsl 'rm -rf ~/.local/share/powercli ~/.local/bin/powercli; printf "\n[automount]\nenabled=false\n" >> /etc/wsl.conf; echo done' | Out-Null
+    & wsl.exe --terminate $Distribution | Out-Null
+    Start-Sleep -Seconds 3
+    Assert ((Invoke-Wsl 'if [ -d /mnt/c/Windows ]; then echo visible; else echo hidden; fi') -match 'hidden') "C: drive hidden from WSL $Distribution"
+    $mod = Join-Path $env:ProgramFiles 'PowerCLI\PowerCliPrompt\PowerCliPrompt.psd1'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Import-Module '$mod'; Install-PowerCliWsl -Theme dracula -Distribution $Distribution -Verbose" 2>&1 | ForEach-Object { "    $_" }
+    Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'dracula') "Install-PowerCliWsl streamed PowerCLI into $Distribution without drive access"
+    Invoke-Wsl 'sed -i "/^\[automount\]$/,/^enabled=false$/d" /etc/wsl.conf; echo done' | Out-Null
+    & wsl.exe --terminate $Distribution | Out-Null
+}
 
 Write-Host "All $script:checks checks passed."
