@@ -172,7 +172,7 @@ function Invoke-Wsl([string]$script) {
     $p.StandardInput.Close()
     $p.WaitForExit()
     $res = ($outTask.Result.TrimEnd("`r", "`n")).Replace([string][char]0, '')
-    if (-not $res) {
+    if ($env:PCL_E2E_DEBUG -or -not $res) {
         Write-Host "    [Invoke-Wsl] exit=$($p.ExitCode) stdout=<$($outTask.Result)> stderr=<$(($errTask.Result).Replace([string][char]0, ''))>"
     }
     return $res
@@ -240,6 +240,7 @@ $lxss = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' 
 if ($HasWsl) {
     Write-Host 'Precondition: WSL is installed with a distribution'
     Assert ($null -ne $lxss -and $lxss.PSObject.Properties['DefaultDistribution']) 'HKCU Lxss has a DefaultDistribution (what the MSI looks for)'
+    $env:PCL_E2E_DEBUG = '1'
     Assert ((Invoke-Wsl 'echo hello') -match 'hello') "wsl.exe runs commands in $Distribution"
 } else {
     Write-Host 'Precondition: no WSL distribution on this machine'
