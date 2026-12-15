@@ -155,6 +155,20 @@ function Set-Toggle($el, [bool]$on) {
 }
 
 # The setup wizard's windows all share the title "PowerCLI Setup"; wait for a page by a control on it.
+# Clicks a button in whichever "PowerCLI Setup" window currently has it (Windows Installer
+# can replace the dialog window between finding a page and clicking).
+function Invoke-SetupButton([string]$name, [int]$seconds = 60) {
+    $b = Wait-Until {
+        foreach ($x in @($A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'PowerCLI Setup' })) {
+            $hit = $x.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                Where-Object { ($_.Current.Name -replace '&', '') -eq $name -and ($_.Current.ClassName -eq 'Button') -and $_.Current.IsEnabled } | Select-Object -First 1
+            if ($hit) { return $hit }
+        }
+        $null
+    } $seconds "setup button '$name'"
+    Push-Control $b
+}
+
 function Wait-Page([string]$marker, [int]$seconds = 60) {
     Wait-Until {
         $w = $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
@@ -273,12 +287,12 @@ $proc = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$Msi`"", '/l*
 
 $page = Wait-Page '*Next*' 120
 Save-Shot '1-welcome' $page
-Invoke-Button $page 'Next'
+Invoke-SetupButton 'Next'
 
 $page = Wait-Page '*accept the terms*'
 Save-Shot '2-license' $page
 Set-Toggle (Find-Check $page '*accept the terms*') $true
-Invoke-Button $page 'Next'
+Invoke-SetupButton 'Next'
 
 $page = Wait-Page '*Choose a theme and integrations*'
 Write-Host 'Options page'
@@ -321,19 +335,19 @@ $id = [PclE2E.W32]::GetDlgCtrlID($h)
 Start-Sleep -Milliseconds 500
 Assert ([int][PclE2E.W32]::SendMessage($h, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero) -eq $idx) 'theme drop-down shows Nord'
 Save-Shot '3-options' $page
-Invoke-Button $page 'Next'
+Invoke-SetupButton 'Next'
 
 $page = Wait-Page '*Change*'
 Save-Shot '4-folder' $page
-Invoke-Button $page 'Next'
+Invoke-SetupButton 'Next'
 
 $page = Wait-Page 'Install'
 Save-Shot '5-ready' $page
-Invoke-Button $page 'Install'
+Invoke-SetupButton 'Install'
 
 $page = Wait-Page 'Finish' 600
 Save-Shot '6-finished' $page
-Invoke-Button $page 'Finish'
+Invoke-SetupButton 'Finish'
 $proc.WaitForExit(120000) | Out-Null
 Assert ($proc.ExitCode -eq 0) "msiexec exit code 0 (got $($proc.ExitCode))"
 
