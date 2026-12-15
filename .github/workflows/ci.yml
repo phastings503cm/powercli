@@ -148,6 +148,12 @@ jobs:
             arch: arm64
             wsl: Ubuntu-24.04
             wsl-import: true
+          # Windows 11 without any WSL distribution: the installer must notice and disable the option.
+          - os: windows-11-arm
+            label: Windows 11 without WSL
+            arch: arm64
+            wsl: ''
+            wsl-import: false
 
     steps:
       - uses: actions/checkout@v4
@@ -206,7 +212,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-e2e-screenshots-${{ matrix.os }}
+          name: windows-e2e-screenshots-${{ matrix.os }}${{ matrix.wsl == '' && '-no-wsl' || '' }}
           path: screenshots/
 
   macos-installer:

@@ -27,11 +27,17 @@ Taken automatically by the Windows end-to-end CI jobs. Windows Server 2025 with 
 | **Windows Terminal: PowerShell tab** | **Windows Terminal: WSL tab** |
 | ![PowerShell tab](docs/screenshots/windows-terminal-powershell.png) | ![WSL tab](docs/screenshots/windows-terminal-wsl.png) |
 
-On **Windows 11** (Windows 11 Enterprise 26200, no WSL distribution: the installer detects that and disables the WSL option):
+On **Windows 11** (Windows 11 Enterprise 26200, real Windows Terminal, WSL Ubuntu 24.04):
 
-| Installer options (no WSL distribution) | Windows Terminal: PowerShell tab |
+| Installer options (WSL detected) | Theme Picker |
 |---|---|
-| ![Windows 11 options page](docs/screenshots/win11-msi-options-no-wsl.png) | ![Windows 11 Terminal](docs/screenshots/win11-windows-terminal-powershell.png) |
+| ![Windows 11 options page](docs/screenshots/win11-msi-options.png) | ![Windows 11 Theme Picker](docs/screenshots/win11-theme-picker.png) |
+| **Windows Terminal: PowerShell tab** | **Windows Terminal: WSL tab** |
+| ![Windows 11 PowerShell tab](docs/screenshots/win11-windows-terminal-powershell.png) | ![Windows 11 WSL tab](docs/screenshots/win11-windows-terminal-wsl.png) |
+
+On a Windows 11 machine with no WSL distribution the installer disables the WSL option and says why:
+
+![Windows 11 options page without WSL](docs/screenshots/win11-msi-options-no-wsl.png)
 
 ## Install
 
