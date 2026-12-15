@@ -6,10 +6,13 @@
 .PARAMETER Msi           path to the MSI
 .PARAMETER Distribution  WSL distribution that must receive the prompt
 .PARAMETER Shots         folder for screenshots
+.PARAMETER Terminal      path to a real (unpackaged) WindowsTerminal.exe; it is started once so it
+                         writes its own settings.json, which the installer must then update
 #>
 param(
     [Parameter(Mandatory)][string]$Msi,
     [Parameter(Mandatory)][string]$Distribution,
+    [string]$Terminal,
     [string]$Shots = (Join-Path (Get-Location) 'screenshots')
 )
 $ErrorActionPreference = 'Stop'
@@ -161,6 +164,20 @@ function Invoke-Wsl([string]$script) {
 # ------------------------------------------------------------------ setup
 $wtDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal'
 $wtSettings = Join-Path $wtDir 'settings.json'
+if ($Terminal) {
+    Write-Host 'Precondition: real Windows Terminal'
+    Assert (Test-Path -LiteralPath $Terminal) "WindowsTerminal.exe present ($Terminal)"
+    Remove-Item -LiteralPath $wtDir -Recurse -Force -ErrorAction SilentlyContinue
+    $wtProc = Start-Process -FilePath $Terminal -PassThru
+    # First start: Terminal writes settings.json with its generated profiles (PowerShell, WSL, ...).
+    Wait-Until { (Test-Path -LiteralPath $wtSettings) -and ((Get-Content -LiteralPath $wtSettings -Raw) -match [regex]::Escape($Distribution)) } 90 'Windows Terminal to write settings.json with the WSL profile' | Out-Null
+    Start-Sleep -Seconds 3
+    Save-Shot '0-windows-terminal-before' $null
+    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+    Copy-Item -LiteralPath $wtSettings (Join-Path $Shots 'settings-before.json')
+    Assert $true "Windows Terminal $((Get-Item $Terminal).VersionInfo.ProductVersion) wrote its own settings.json"
+} else {
 New-Item -ItemType Directory -Force -Path $wtDir | Out-Null
 # A settings.json like the one Windows Terminal writes on first start.
 @"
@@ -187,6 +204,8 @@ New-Item -ItemType Directory -Force -Path $wtDir | Out-Null
     "themes": []
 }
 "@ | Set-Content -LiteralPath $wtSettings -Encoding UTF8
+
+}
 
 Write-Host 'Precondition: WSL is installed with a distribution'
 $lxss = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue
@@ -221,6 +240,11 @@ Assert (Get-Toggle $chkFont) 'font checkbox is ticked by default'
 Assert ($chkWsl.Current.IsEnabled) 'WSL checkbox is enabled because WSL was detected'
 Assert (Get-Toggle $chkWsl) 'WSL checkbox is ticked because WSL was detected'
 Assert ($null -ne (Find-In $page 'WSL detected*' 5)) "'WSL detected' message is shown"
+if ($Terminal) {
+    $miss = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -like 'Windows Terminal was not found*' -and -not $_.Current.IsOffscreen } | Select-Object -First 1
+    Assert ($null -eq $miss) "installer detected Windows Terminal (no 'not found' note)"
+}
 # Pick Nord from the theme drop-down: select it and send CBN_SELCHANGE, as a mouse pick does.
 $comboBox = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
     Where-Object { $_.Current.ClassName -eq 'ComboBox' -or $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox } | Select-Object -First 1
@@ -274,10 +298,32 @@ $s = Read-Json $wtSettings
 $byName = @{}; foreach ($p in $s.profiles.list) { $byName[$p.name] = $p }
 Assert (@($s.schemes | Where-Object name -eq 'PowerCLI Nord').Count -eq 1) 'settings.json has the PowerCLI Nord scheme'
 foreach ($n in 'Windows PowerShell', 'PowerShell', $Distribution) {
+    if (-not $byName.ContainsKey($n)) { Assert ($n -eq 'PowerShell') "profile '$n' exists"; continue }
     Assert ($byName[$n].colorScheme -eq 'PowerCLI Nord') "profile '$n' uses PowerCLI Nord"
     Assert ($byName[$n].font.face -eq 'MesloLGS NF') "profile '$n' uses MesloLGS NF"
 }
 Assert ($null -eq $byName['Command Prompt'].PSObject.Properties['colorScheme']) 'Command Prompt profile left alone'
+if ($Terminal) {
+    Copy-Item -LiteralPath $wtSettings (Join-Path $Shots 'settings-after-install.json')
+    # Reopen the real Terminal: a PowerShell tab and a WSL tab, and check it accepted the file.
+    Start-Process -FilePath $Terminal -ArgumentList '-p', '"Windows PowerShell"', ';', 'new-tab', '-p', "`"$Distribution`"" | Out-Null
+    $wtWin = Wait-Until {
+        $ids = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $ids -contains $_.Current.ProcessId } | Select-Object -First 1
+    } 60 'Windows Terminal window'
+    Start-Sleep -Seconds 8
+    Save-Shot '9-windows-terminal-wsl-tab' $null
+    [System.Windows.Forms.SendKeys]::SendWait('^{TAB}')
+    Start-Sleep -Seconds 3
+    Save-Shot '9-windows-terminal-powershell-tab' $null
+    $warn = $wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -match 'Encountered errors|Failed to (load|parse) settings|settings could not be loaded' } | Select-Object -First 1
+    Assert ($null -eq $warn) 'Windows Terminal loads the updated settings.json without errors'
+    $texts = ($wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
+    Assert ($texts -match [regex]::Escape($Distribution)) "Windows Terminal opened a '$Distribution' tab"
+    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+}
 Assert (Test-Path "$wtSettings.powercli.bak") 'settings.json was backed up'
 Assert (Test-Path (Join-Path $wtDir 'Fragments\PowerCLI\powercli.json')) 'scheme fragment installed'
 Assert ($null -ne (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties['MesloLGS NF Regular (TrueType)']) 'font registered for the user'

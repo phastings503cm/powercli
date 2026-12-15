@@ -46,6 +46,13 @@
     <Property Id="WT_PACKAGE">
       <DirectorySearch Id="WtPackageDir" Path="[LocalAppDataFolder]Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe" Depth="0" />
     </Property>
+    <Property Id="WT_PREVIEW">
+      <DirectorySearch Id="WtPreviewDir" Path="[LocalAppDataFolder]Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe" Depth="0" />
+    </Property>
+    <!-- Unpackaged / portable Windows Terminal (winget, scoop, zip) keeps its settings here. -->
+    <Property Id="WT_UNPACKAGED">
+      <DirectorySearch Id="WtUnpackagedDir" Path="[LocalAppDataFolder]Microsoft\Windows Terminal" Depth="0" />
+    </Property>
     <!-- Remember the theme the user picked last time (written by Set-PowerCliTheme). -->
     <Property Id="THEME" Value="classic" Secure="yes">
       <RegistrySearch Id="PreviousTheme" Root="HKCU" Key="Software\PowerCLI" Name="Theme" Type="raw" />
@@ -155,7 +162,7 @@
                  ShowCondition="NOT WSL_EXE" HideCondition="WSL_EXE" />
         <Control Id="WtMissing" Type="Text" X="20" Y="208" Width="330" Height="22" NoPrefix="yes"
                  Text="Windows Terminal was not found; its color schemes will be registered for when you install it."
-                 ShowCondition="NOT WT_PACKAGE" HideCondition="WT_PACKAGE" />
+                 ShowCondition="NOT (WT_PACKAGE OR WT_PREVIEW OR WT_UNPACKAGED)" HideCondition="WT_PACKAGE OR WT_PREVIEW OR WT_UNPACKAGED" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />

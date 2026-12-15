@@ -130,7 +130,7 @@ jobs:
 
   windows-e2e:
     name: MSI wizard + WSL + Windows Terminal (UI automation)
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -138,12 +138,22 @@ jobs:
         uses: Vampire/setup-wsl@v5
         with:
           distribution: Ubuntu-24.04
+      - name: Get the real Windows Terminal (Microsoft's unpackaged release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo microsoft/terminal --pattern 'Microsoft.WindowsTerminal_*_x64.zip' --dir wt-zip
+          Expand-Archive (Get-ChildItem wt-zip/*.zip).FullName -DestinationPath "$env:RUNNER_TEMP\wt"
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP\wt" -Recurse -Filter WindowsTerminal.exe | Select-Object -First 1).FullName
+          Write-Host "Windows Terminal: $exe"
+          "WT_EXE=$exe" >> $env:GITHUB_ENV
       - name: Build MSI
         shell: pwsh
         run: ./packaging/windows/build-msi.ps1 -Version 0.0.0
       - name: Run the installer wizard, then check PowerShell, Windows Terminal, WSL and the Theme Picker
         shell: powershell
-        run: ./tests/windows-e2e.ps1 -Msi (Resolve-Path dist/PowerCLI-0.0.0-x64.msi).Path -Distribution Ubuntu-24.04 -Shots "$PWD\screenshots"
+        run: ./tests/windows-e2e.ps1 -Msi (Resolve-Path dist/PowerCLI-0.0.0-x64.msi).Path -Distribution Ubuntu-24.04 -Terminal $env:WT_EXE -Shots "$PWD\screenshots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
