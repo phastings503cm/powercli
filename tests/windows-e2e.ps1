@@ -27,6 +27,9 @@ Add-Type -Namespace PclE2E -Name W32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
 [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 '@
 $BM_GETCHECK = 0x00F0; $BM_CLICK = 0x00F5
 $CB_GETCURSEL = 0x0147; $CB_SETCURSEL = 0x014E; $CB_FINDSTRINGEXACT = 0x0158; $CB_GETLBTEXT = 0x0148
@@ -44,12 +47,29 @@ function Assert($cond, [string]$what) {
 }
 
 function Save-Shot([string]$name, $el) {
-    $r = if ($el) { $el.Current.BoundingRectangle } else { [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
-    $w = [int][math]::Max(1, $r.Width); $h = [int][math]::Max(1, $r.Height)
+    $file = Join-Path $Shots "$name.png"
+    $hwnd = if ($el) { [IntPtr]$el.Current.NativeWindowHandle } else { [IntPtr]::Zero }
+    if ($hwnd -ne [IntPtr]::Zero) {
+        # Render the window itself (works even when another window, e.g. a first-run screen, covers it).
+        $r = New-Object PclE2E.W32+RECT
+        if ([PclE2E.W32]::GetWindowRect($hwnd, [ref]$r)) {
+            $w = [Math]::Max(1, $r.Right - $r.Left); $h = [Math]::Max(1, $r.Bottom - $r.Top)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            $ok = [PclE2E.W32]::PrintWindow($hwnd, $hdc, 2)   # PW_RENDERFULLCONTENT
+            $g.ReleaseHdc($hdc)
+            if ($ok) { $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png) }
+            $g.Dispose(); $bmp.Dispose()
+            if ($ok) { return }
+        }
+    }
+    $rect = if ($el) { $el.Current.BoundingRectangle } else { [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
+    $w = [int][math]::Max(1, $rect.Width); $h = [int][math]::Max(1, $rect.Height)
     $bmp = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size)
-    $bmp.Save((Join-Path $Shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.CopyFromScreen([int]$rect.X, [int]$rect.Y, 0, 0, $bmp.Size)
+    $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
 }
 
@@ -360,11 +380,11 @@ if ($Terminal) {
     } 60 'Windows Terminal window'
     Start-Sleep -Seconds 8
     if ($HasWsl) {
-        Save-Shot '9-windows-terminal-wsl-tab' $null
+        Save-Shot '9-windows-terminal-wsl-tab' $wtWin
         [System.Windows.Forms.SendKeys]::SendWait('^{TAB}')
         Start-Sleep -Seconds 3
     }
-    Save-Shot '9-windows-terminal-powershell-tab' $null
+    Save-Shot '9-windows-terminal-powershell-tab' $wtWin
     $warn = $wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.Name -match 'Encountered errors|Failed to (load|parse) settings|settings could not be loaded' } | Select-Object -First 1
     Assert ($null -eq $warn) 'Windows Terminal loads the updated settings.json without errors'
