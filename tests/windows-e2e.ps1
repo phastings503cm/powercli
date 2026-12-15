@@ -146,7 +146,10 @@ function Wait-Page([string]$marker, [int]$seconds = 60) {
     } $seconds "setup page with '$marker'"
 }
 
-function Read-Json([string]$path) { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+function Read-Json([string]$path) {
+    # settings.json is JSONC: Windows Terminal writes whole-line // comments, which PS 5.1 cannot parse.
+    ((Get-Content -LiteralPath $path) | Where-Object { $_ -notmatch '^\s*//' }) -join "`n" | ConvertFrom-Json
+}
 
 # Run a bash snippet in the distribution. The snippet goes through a file because
 # Windows PowerShell 5.1 strips double quotes from native command arguments.
