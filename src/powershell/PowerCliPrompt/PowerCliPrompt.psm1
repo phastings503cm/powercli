@@ -1105,7 +1105,9 @@ function Show-PowerCliThemePicker {
     $chkTerm.Enabled = $chkTerm.Checked
     $form.Controls.Add($chkTerm)
     $chkWsl = New-Object System.Windows.Forms.CheckBox
-    $chkWsl.Text = if ($wslCount -gt 0) { "Apply to WSL ($wslCount distribution(s) found)" } else { 'Apply to WSL (WSL is not installed)' }
+    $chkWsl.Text = if ($wslCount -gt 0) { "Apply to WSL ($wslCount distribution(s) found)" }
+    elseif (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\wsl.exe')) { 'Apply to WSL (no Linux distribution installed yet)' }
+    else { 'Apply to WSL (WSL is not installed)' }
     $chkWsl.Location = New-Object System.Drawing.Point(205, 210); $chkWsl.Size = New-Object System.Drawing.Size(530, 22)
     $chkWsl.Checked = $wslCount -gt 0
     $chkWsl.Enabled = $wslCount -gt 0

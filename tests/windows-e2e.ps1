@@ -424,7 +424,7 @@ $lp = [IntPtr](($y -shl 16) -bor 10)
 Assert ($null -ne (Find-In $win 'Retro groove*' 10)) 'picker shows the Gruvbox description after selecting it'
 # WinForms check boxes don't answer BM_GETCHECK; their effect is verified after Apply below.
 if ($HasWsl) { Assert ($null -ne (Find-In $win 'Apply to WSL (1 distribution(s) found)' 10)) 'picker: found the WSL distribution' }
-else { Assert ($null -ne (Find-In $win 'Apply to WSL (WSL is not installed)' 10)) 'picker: says WSL is not installed' }
+else { Assert ($null -ne (Find-In $win 'Apply to WSL (*' 10 'Button')) 'picker: explains that WSL has no distribution' ; Assert ($null -eq ($win.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'Apply to WSL (*found)' })) 'picker: does not claim a WSL distribution' }
 Assert ($null -ne (Find-In $win 'Apply colors and font to Windows Terminal*' 10)) 'picker: offers Windows Terminal'
 Start-Sleep -Milliseconds 500
 Save-Shot '7-theme-picker' $win

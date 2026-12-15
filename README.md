@@ -19,13 +19,19 @@ macOS and an interactive `.msi` for Windows.
 
 ## Screenshots
 
-Taken automatically by the Windows end-to-end CI job (Windows Server 2025, real Windows Terminal, WSL Ubuntu 24.04):
+Taken automatically by the Windows end-to-end CI jobs. Windows Server 2025 with a real Windows Terminal and WSL Ubuntu 24.04:
 
 | Installer options (WSL detected) | Theme Picker |
 |---|---|
 | ![MSI options page](docs/screenshots/msi-options.png) | ![Theme Picker](docs/screenshots/theme-picker.png) |
 | **Windows Terminal: PowerShell tab** | **Windows Terminal: WSL tab** |
 | ![PowerShell tab](docs/screenshots/windows-terminal-powershell.png) | ![WSL tab](docs/screenshots/windows-terminal-wsl.png) |
+
+On **Windows 11** (Windows 11 Enterprise 26200, no WSL distribution: the installer detects that and disables the WSL option):
+
+| Installer options (no WSL distribution) | Windows Terminal: PowerShell tab |
+|---|---|
+| ![Windows 11 options page](docs/screenshots/win11-msi-options-no-wsl.png) | ![Windows 11 Terminal](docs/screenshots/win11-windows-terminal-powershell.png) |
 
 ## Install
 
