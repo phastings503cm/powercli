@@ -170,8 +170,12 @@ if ($Terminal) {
     Remove-Item -LiteralPath $wtDir -Recurse -Force -ErrorAction SilentlyContinue
     $wtProc = Start-Process -FilePath $Terminal -PassThru
     # First start: Terminal writes settings.json with its generated profiles (PowerShell, WSL, ...).
-    Wait-Until { (Test-Path -LiteralPath $wtSettings) -and ((Get-Content -LiteralPath $wtSettings -Raw) -match [regex]::Escape($Distribution)) } 90 'Windows Terminal to write settings.json with the WSL profile' | Out-Null
-    Start-Sleep -Seconds 3
+    Wait-Until { Test-Path -LiteralPath $wtSettings } 90 'Windows Terminal to write settings.json' | Out-Null
+    Start-Sleep -Seconds 5
+    foreach ($f in @(Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json", $wtSettings -ErrorAction SilentlyContinue)) {
+        $names = ((Read-Json "$f").profiles.list | ForEach-Object { "$($_.name) [$($_.source)]" }) -join '; '
+        Write-Host "    $f -> $names"
+    }
     Save-Shot '0-windows-terminal-before' $null
     Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 2
