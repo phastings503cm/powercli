@@ -140,20 +140,36 @@ jobs:
             label: Windows Server 2025
             arch: x64
             wsl: Ubuntu-24.04
-          # No WSL here (WSL 1 cannot run Linux binaries on this ARM runner, and it has no
-          # virtualization for WSL 2): this checks the installer on a Windows 11 machine without WSL.
+            wsl-import: false
+          # Windows 11 (ARM64): no virtualization for WSL 2, so Ubuntu's official arm64 base image
+          # is imported as a WSL 1 distribution.
           - os: windows-11-arm
             label: Windows 11
             arch: arm64
-            wsl: ''
+            wsl: Ubuntu-24.04
+            wsl-import: true
 
     steps:
       - uses: actions/checkout@v4
       - name: Install a WSL distribution
-        if: matrix.wsl != ''
+        if: matrix.wsl != '' && !matrix.wsl-import
         uses: Vampire/setup-wsl@v5
         with:
           distribution: ${{ matrix.wsl }}
+      - name: Import Ubuntu 24.04 (arm64) as a WSL 1 distribution
+        if: matrix.wsl-import
+        shell: pwsh
+        run: |
+          $base = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/'
+          $name = ([regex]::Matches((Invoke-WebRequest $base -UseBasicParsing).Content, 'ubuntu-base-24\.04(\.\d+)?-base-arm64\.tar\.gz') | ForEach-Object Value | Sort-Object -Unique | Select-Object -Last 1)
+          Write-Host "Rootfs: $base$name"
+          Invoke-WebRequest "$base$name" -OutFile "$env:RUNNER_TEMP\rootfs.tar.gz" -UseBasicParsing
+          wsl.exe --import ${{ matrix.wsl }} "$env:RUNNER_TEMP\wsl-${{ matrix.wsl }}" "$env:RUNNER_TEMP\rootfs.tar.gz" --version 1
+          if ($LASTEXITCODE) { throw "wsl --import failed ($LASTEXITCODE)" }
+          wsl.exe --set-default ${{ matrix.wsl }}
+          wsl.exe -d ${{ matrix.wsl }} --exec /bin/bash -c 'uname -a; . /etc/os-release; echo "$PRETTY_NAME"'
+          if ($LASTEXITCODE) { throw "the imported distribution cannot run bash ($LASTEXITCODE)" }
+          wsl.exe --list --verbose
       - name: Get the real Windows Terminal (Microsoft's unpackaged release)
         shell: pwsh
         env:
