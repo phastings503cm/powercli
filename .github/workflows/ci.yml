@@ -159,11 +159,20 @@ jobs:
       - name: Import Ubuntu 24.04 (arm64) as a WSL 1 distribution
         if: matrix.wsl-import
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Turn on the WSL Windows feature (WSL 1 needs nothing else).
           $f = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux
           Write-Host "WSL feature: $($f.State)"
           if ($f.State -ne 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -NoRestart -All | Out-Host }
+          # Windows 11's inbox wsl.exe is a stub: install the WSL package (Microsoft's release MSI).
+          gh release download --repo microsoft/WSL --pattern 'wsl.*.${{ matrix.arch }}.msi' --dir wsl-msi
+          $msi = (Get-ChildItem wsl-msi/*.msi | Select-Object -First 1).FullName
+          Write-Host "WSL package: $msi"
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          Write-Host "msiexec exit: $($p.ExitCode)"
+          wsl.exe --version
           wsl.exe --set-default-version 1
           $base = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/'
           $name = ([regex]::Matches((Invoke-WebRequest $base -UseBasicParsing).Content, 'ubuntu-base-24\.04(\.\d+)?-base-arm64\.tar\.gz') | ForEach-Object Value | Sort-Object -Unique | Select-Object -Last 1)
