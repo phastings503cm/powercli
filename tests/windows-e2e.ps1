@@ -4,18 +4,20 @@
     End-to-end Windows test (CI): drives the MSI wizard like a user with UI Automation,
     then checks PowerShell, Windows Terminal and WSL, then uses the Theme Picker window.
 .PARAMETER Msi           path to the MSI
-.PARAMETER Distribution  WSL distribution that must receive the prompt
+.PARAMETER Distribution  WSL distribution that must receive the prompt; leave empty on a machine
+                         without WSL to check that the installer detects that and disables the option
 .PARAMETER Shots         folder for screenshots
 .PARAMETER Terminal      path to a real (unpackaged) WindowsTerminal.exe; it is started once so it
                          writes its own settings.json, which the installer must then update
 #>
 param(
     [Parameter(Mandatory)][string]$Msi,
-    [Parameter(Mandatory)][string]$Distribution,
+    [string]$Distribution = '',
     [string]$Terminal,
     [string]$Shots = (Join-Path (Get-Location) 'screenshots')
 )
 $ErrorActionPreference = 'Stop'
+$HasWsl = [bool]$Distribution
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 # Windows Installer dialogs expose plain Win32 controls (no UIA patterns), so they are
 # driven with the same window messages a mouse/keyboard would generate.
@@ -220,10 +222,17 @@ New-Item -ItemType Directory -Force -Path $wtDir | Out-Null
 
 }
 
-Write-Host 'Precondition: WSL is installed with a distribution'
+$os = Get-CimInstance Win32_OperatingSystem
+Write-Host "Machine: $($os.Caption) $($os.Version) ($env:PROCESSOR_ARCHITECTURE)"
 $lxss = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue
-Assert ($null -ne $lxss -and $lxss.PSObject.Properties['DefaultDistribution']) 'HKCU Lxss has a DefaultDistribution (what the MSI looks for)'
-Assert ((Invoke-Wsl 'echo hello') -match 'hello') "wsl.exe runs commands in $Distribution"
+if ($HasWsl) {
+    Write-Host 'Precondition: WSL is installed with a distribution'
+    Assert ($null -ne $lxss -and $lxss.PSObject.Properties['DefaultDistribution']) 'HKCU Lxss has a DefaultDistribution (what the MSI looks for)'
+    Assert ((Invoke-Wsl 'echo hello') -match 'hello') "wsl.exe runs commands in $Distribution"
+} else {
+    Write-Host 'Precondition: no WSL distribution on this machine'
+    Assert ($null -eq $lxss -or -not $lxss.PSObject.Properties['DefaultDistribution']) 'no WSL distribution registered'
+}
 
 # ------------------------------------------------------- the MSI wizard
 Write-Host 'Running the installer UI'
@@ -250,9 +259,18 @@ Assert (Get-Toggle $chkPwsh) 'PowerShell checkbox is ticked by default'
 Assert (Get-Toggle $chkPolicy) 'execution policy checkbox is ticked by default'
 Assert (Get-Toggle $chkWt) 'Windows Terminal checkbox is ticked by default'
 Assert (Get-Toggle $chkFont) 'font checkbox is ticked by default'
-Assert ($chkWsl.Current.IsEnabled) 'WSL checkbox is enabled because WSL was detected'
-Assert (Get-Toggle $chkWsl) 'WSL checkbox is ticked because WSL was detected'
-Assert ($null -ne (Find-In $page 'WSL detected*' 5)) "'WSL detected' message is shown"
+if ($HasWsl) {
+    Assert ($chkWsl.Current.IsEnabled) 'WSL checkbox is enabled because WSL was detected'
+    Assert (Get-Toggle $chkWsl) 'WSL checkbox is ticked because WSL was detected'
+    Assert ($null -ne (Find-In $page 'WSL detected*' 5)) "'WSL detected' message is shown"
+} else {
+    Assert (-not $chkWsl.Current.IsEnabled) 'WSL checkbox is disabled because no WSL distribution was found'
+    Assert (-not (Get-Toggle $chkWsl)) 'WSL checkbox is unticked because no WSL distribution was found'
+    $note = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { ($_.Current.Name -like 'WSL is not installed*' -or $_.Current.Name -like 'WSL is installed but has no Linux distribution*') -and -not $_.Current.IsOffscreen } | Select-Object -First 1
+    Assert ($null -ne $note) "installer explains why: '$(if ($note) { $note.Current.Name.Substring(0, [Math]::Min(60, $note.Current.Name.Length)) })...'"
+    Assert ($null -eq ($page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'WSL detected*' -and -not $_.Current.IsOffscreen } | Select-Object -First 1)) "'WSL detected' message is hidden"
+}
 if ($Terminal) {
     $miss = $page.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.Name -like 'Windows Terminal was not found*' -and -not $_.Current.IsOffscreen } | Select-Object -First 1
@@ -310,7 +328,7 @@ Write-Host 'Windows Terminal'
 $s = Read-Json $wtSettings
 $byName = @{}; foreach ($p in $s.profiles.list) { $byName[$p.name] = $p }
 Assert (@($s.schemes | Where-Object name -eq 'PowerCLI Nord').Count -eq 1) 'settings.json has the PowerCLI Nord scheme'
-foreach ($n in 'Windows PowerShell', 'PowerShell', $Distribution) {
+foreach ($n in @('Windows PowerShell', 'PowerShell', $Distribution | Where-Object { $_ })) {
     if (-not $byName.ContainsKey($n)) { Assert ($n -eq 'PowerShell') "profile '$n' exists"; continue }
     Assert ($byName[$n].colorScheme -eq 'PowerCLI Nord') "profile '$n' uses PowerCLI Nord"
     Assert ($byName[$n].font.face -eq 'MesloLGS NF') "profile '$n' uses MesloLGS NF"
@@ -320,34 +338,41 @@ if ($Terminal) {
     Copy-Item -LiteralPath $wtSettings (Join-Path $Shots 'settings-after-install.json')
     # Reopen the real Terminal: a PowerShell tab and a WSL tab, and check it accepted the file.
     $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
-    $wtProc2 = Start-Process -FilePath $Terminal -PassThru -ArgumentList '-p', '"Windows PowerShell"', ';', 'new-tab', '-p', "`"$Distribution`""
+    $wtArgs = @('-p', '"Windows PowerShell"')
+    if ($HasWsl) { $wtArgs += @(';', 'new-tab', '-p', "`"$Distribution`"") }
+    $wtProc2 = Start-Process -FilePath $Terminal -PassThru -ArgumentList $wtArgs
     $wtWin = Wait-Until {
         $ids = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | ForEach-Object Id)
         $A::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
             Where-Object { $ids -contains $_.Current.ProcessId } | Select-Object -First 1
     } 60 'Windows Terminal window'
     Start-Sleep -Seconds 8
-    Save-Shot '9-windows-terminal-wsl-tab' $null
-    [System.Windows.Forms.SendKeys]::SendWait('^{TAB}')
-    Start-Sleep -Seconds 3
+    if ($HasWsl) {
+        Save-Shot '9-windows-terminal-wsl-tab' $null
+        [System.Windows.Forms.SendKeys]::SendWait('^{TAB}')
+        Start-Sleep -Seconds 3
+    }
     Save-Shot '9-windows-terminal-powershell-tab' $null
     $warn = $wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.Name -match 'Encountered errors|Failed to (load|parse) settings|settings could not be loaded' } | Select-Object -First 1
     Assert ($null -eq $warn) 'Windows Terminal loads the updated settings.json without errors'
     $texts = ($wtWin.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
-    Assert ($texts -match [regex]::Escape($Distribution)) "Windows Terminal opened a '$Distribution' tab"
+    if ($HasWsl) { Assert ($texts -match [regex]::Escape($Distribution)) "Windows Terminal opened a '$Distribution' tab" }
+    else { Assert ($texts -match 'PowerShell') 'Windows Terminal opened a Windows PowerShell tab' }
     Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force
 }
 Assert (Test-Path "$wtSettings.powercli.bak") 'settings.json was backed up'
 Assert (Test-Path (Join-Path $wtDir 'Fragments\PowerCLI\powercli.json')) 'scheme fragment installed'
 Assert ($null -ne (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties['MesloLGS NF Regular (TrueType)']) 'font registered for the user'
 
-Write-Host 'WSL'
-Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'nord') "WSL ${Distribution}: powercli installed with theme nord"
-Assert ((Invoke-Wsl 'grep -c ">>> powercli >>>" ~/.bashrc') -match '^1') "WSL ${Distribution}: ~/.bashrc loads the prompt"
-$ps1 = Invoke-Wsl 'mkdir -p /tmp/demo && cd /tmp/demo && POWERCLI_FORCE=1 . ~/.local/share/powercli/powercli.sh && _pcl_prompt && printf %s "$_pcl_ps1" | sed "s/\x1b\[[0-9;]*m//g" | tr -d "\001\002"'
-Write-Host "    WSL prompt: $ps1"
-Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: prompt renders with path and powerline arrows"
+if ($HasWsl) {
+    Write-Host 'WSL'
+    Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'nord') "WSL ${Distribution}: powercli installed with theme nord"
+    Assert ((Invoke-Wsl 'grep -c ">>> powercli >>>" ~/.bashrc') -match '^1') "WSL ${Distribution}: ~/.bashrc loads the prompt"
+    $ps1 = Invoke-Wsl 'mkdir -p /tmp/demo && cd /tmp/demo && POWERCLI_FORCE=1 . ~/.local/share/powercli/powercli.sh && _pcl_prompt && printf %s "$_pcl_ps1" | sed "s/\x1b\[[0-9;]*m//g" | tr -d "\001\002"'
+    Write-Host "    WSL prompt: $ps1"
+    Assert ($ps1 -match 'demo' -and $ps1 -match [char]0xE0B0) "WSL ${Distribution}: prompt renders with path and powerline arrows"
+}
 
 # -------------------------------------------------- theme picker window
 Write-Host 'Theme Picker'
@@ -366,7 +391,8 @@ $lp = [IntPtr](($y -shl 16) -bor 10)
 [void][PclE2E.W32]::PostMessage($lh, 0x0202, [IntPtr]::Zero, $lp)   # WM_LBUTTONUP
 Assert ($null -ne (Find-In $win 'Retro groove*' 10)) 'picker shows the Gruvbox description after selecting it'
 # WinForms check boxes don't answer BM_GETCHECK; their effect is verified after Apply below.
-Assert ($null -ne (Find-In $win 'Apply to WSL (1 distribution(s) found)' 10)) 'picker: found the WSL distribution'
+if ($HasWsl) { Assert ($null -ne (Find-In $win 'Apply to WSL (1 distribution(s) found)' 10)) 'picker: found the WSL distribution' }
+else { Assert ($null -ne (Find-In $win 'Apply to WSL (WSL is not installed)' 10)) 'picker: says WSL is not installed' }
 Assert ($null -ne (Find-In $win 'Apply colors and font to Windows Terminal*' 10)) 'picker: offers Windows Terminal'
 Start-Sleep -Milliseconds 500
 Save-Shot '7-theme-picker' $win
@@ -378,9 +404,9 @@ $picker.WaitForExit(30000) | Out-Null
 
 Assert ((Get-ItemProperty 'HKCU:\Software\PowerCLI').Theme -eq 'gruvbox') 'picker saved gruvbox'
 $s = Read-Json $wtSettings
-Assert ((@($s.profiles.list | Where-Object name -eq $Distribution))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal WSL profile'
+if ($HasWsl) { Assert ((@($s.profiles.list | Where-Object name -eq $Distribution))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal WSL profile' }
 Assert ((@($s.profiles.list | Where-Object name -eq 'Windows PowerShell'))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal PowerShell profile'
-Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'gruvbox') "picker switched WSL $Distribution to gruvbox"
+if ($HasWsl) { Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'gruvbox') "picker switched WSL $Distribution to gruvbox" }
 & powershell.exe -NoLogo -Command 'if ((Get-PowerCliConfig).POWERCLI_THEME -eq ''gruvbox'') { exit 0 } else { exit 1 }'
 Assert ($LASTEXITCODE -eq 0) 'new PowerShell session uses gruvbox'
 

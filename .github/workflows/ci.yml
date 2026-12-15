@@ -129,22 +129,37 @@ jobs:
             *.log
 
   windows-e2e:
-    name: MSI wizard + WSL + Windows Terminal (UI automation)
-    runs-on: windows-2025
-    timeout-minutes: 40
+    name: MSI wizard + WSL + Windows Terminal (UI automation, ${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            label: Windows Server 2025
+            arch: x64
+            wsl-version: 2
+          - os: windows-11-arm
+            label: Windows 11
+            arch: arm64
+            wsl-version: 1
     steps:
       - uses: actions/checkout@v4
       - name: Install a WSL distribution
+        id: wsl
+        continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
         uses: Vampire/setup-wsl@v5
         with:
           distribution: Ubuntu-24.04
+          wsl-version: ${{ matrix.wsl-version }}
       - name: Get the real Windows Terminal (Microsoft's unpackaged release)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo microsoft/terminal --pattern 'Microsoft.WindowsTerminal_*_x64.zip' --dir wt-zip
-          Expand-Archive (Get-ChildItem wt-zip/*.zip).FullName -DestinationPath "$env:RUNNER_TEMP\wt"
+          gh release download --repo microsoft/terminal --pattern 'Microsoft.WindowsTerminal_*_${{ matrix.arch }}.zip' --dir wt-zip
+          Expand-Archive (Get-ChildItem wt-zip/*.zip | Select-Object -First 1).FullName -DestinationPath "$env:RUNNER_TEMP\wt"
           $exe = (Get-ChildItem "$env:RUNNER_TEMP\wt" -Recurse -Filter WindowsTerminal.exe | Select-Object -First 1).FullName
           Write-Host "Windows Terminal: $exe"
           "WT_EXE=$exe" >> $env:GITHUB_ENV
@@ -153,11 +168,15 @@ jobs:
         run: ./packaging/windows/build-msi.ps1 -Version 0.0.0
       - name: Run the installer wizard, then check PowerShell, Windows Terminal, WSL and the Theme Picker
         shell: powershell
-        run: ./tests/windows-e2e.ps1 -Msi (Resolve-Path dist/PowerCLI-0.0.0-x64.msi).Path -Distribution Ubuntu-24.04 -Terminal $env:WT_EXE -Shots "$PWD\screenshots"
+        env:
+          WSL_DISTRO: ${{ steps.wsl.outcome == 'success' && 'Ubuntu-24.04' || '' }}
+        run: |
+          if (-not $env:WSL_DISTRO) { Write-Host 'WSL could not be set up on this runner: checking the installer handles a machine without WSL.' }
+          ./tests/windows-e2e.ps1 -Msi (Resolve-Path dist/PowerCLI-0.0.0-x64.msi).Path -Distribution "$env:WSL_DISTRO" -Terminal $env:WT_EXE -Shots "$PWD\screenshots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-e2e-screenshots
+          name: windows-e2e-screenshots-${{ matrix.os }}
           path: screenshots/
 
   macos-installer:
