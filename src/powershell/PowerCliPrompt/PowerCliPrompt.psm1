@@ -776,10 +776,39 @@ function Test-PowerCliWsl {
 
 function Invoke-PclWsl {
     param([string]$Distribution, [string[]]$Arguments)
+    # WSL prints warnings (e.g. failed drive mounts) on stderr; they must not stop the caller.
+    $ErrorActionPreference = 'Continue'
     $out = & wsl.exe -d $Distribution @Arguments 2>&1
     $code = $LASTEXITCODE
     foreach ($l in @($out)) { if ("$l".Trim()) { Write-Verbose "[$Distribution] $l" } }
     return $code
+}
+
+# Runs a script in WSL with a file streamed to its stdin. Used when the distribution cannot see
+# Windows drives (automount disabled in /etc/wsl.conf, or DrvFs unavailable).
+function Invoke-PclWslStdin {
+    param([string]$Distribution, [string]$Script, [string[]]$ScriptArgs, [string]$InputFile)
+    foreach ($a in @($Distribution) + @($ScriptArgs) + @($Script)) {
+        if ($a -match '"') { throw 'Invoke-PclWslStdin: double quotes are not supported in arguments' }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'wsl.exe'
+    $psi.Arguments = '-d "' + $Distribution + '" --exec sh -c "' + $Script + '" sh ' + (($ScriptArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $fs = [IO.File]::OpenRead($InputFile)
+    try { $fs.CopyTo($proc.StandardInput.BaseStream) } finally { $fs.Dispose(); $proc.StandardInput.Close() }
+    $proc.WaitForExit()
+    foreach ($l in (($outTask.Result + "`n" + $errTask.Result) -replace [string][char]0, '') -split "`r?`n") {
+        if ($l.Trim()) { Write-Verbose "[$Distribution] $l" }
+    }
+    return $proc.ExitCode
 }
 
 function Install-PowerCliWsl {
@@ -799,6 +828,23 @@ function Install-PowerCliWsl {
         if (-not $PSCmdlet.ShouldProcess($d, 'Install PowerCLI prompt')) { continue }
         $script = 'command -v bash >/dev/null 2>&1 || { echo bash not found; exit 3; }; exec bash ./install.sh --yes --no-font --no-terminal --theme $1'
         $code = Invoke-PclWsl -Distribution $d -Arguments @('--cd', $unix, '--exec', 'sh', '-c', $script, 'sh', $Theme)
+        if ($code -ne 0 -and $code -ne 3) {
+            # The distribution may not see Windows drives: stream the files in as a tar archive.
+            Write-Verbose "WSL ${d}: direct install failed (exit $code), streaming the files instead"
+            $tar = Join-Path ([IO.Path]::GetTempPath()) ('powercli-wsl-' + [guid]::NewGuid().ToString('N') + '.tar')
+            try {
+                $parent = Split-Path -Parent $unix
+                $leaf = Split-Path -Leaf $unix
+                $entries = @($leaf, 'themes') + @(@('VERSION', 'fonts') | Where-Object { Test-Path -LiteralPath (Join-Path $parent $_) })
+                & "$env:SystemRoot\System32\tar.exe" -cf $tar -C $parent @entries 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "tar.exe failed (exit $LASTEXITCODE)" }
+                $stream = 't=$(mktemp -d) || exit 5; tar -xf - -C $t || exit 5; cd $t/' + $leaf + ' || exit 5; ' +
+                    'if command -v bash >/dev/null 2>&1; then bash ./install.sh --yes --no-font --no-terminal --theme $1; rc=$?; else echo bash not found; rc=3; fi; ' +
+                    'rm -rf $t; exit $rc'
+                $code = Invoke-PclWslStdin -Distribution $d -Script $stream -ScriptArgs @($Theme) -InputFile $tar
+            }
+            finally { Remove-Item -LiteralPath $tar -Force -ErrorAction SilentlyContinue }
+        }
         if ($code -eq 0) { Write-Host "WSL ${d}: PowerCLI installed" }
         else { Write-Warning "WSL ${d}: install failed (exit $code)" }
     }

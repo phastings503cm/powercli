@@ -156,14 +156,22 @@ function Read-Json([string]$path) {
 # Run a bash snippet in the distribution. The snippet goes through a file because
 # Windows PowerShell 5.1 strips double quotes from native command arguments.
 function Invoke-Wsl([string]$script) {
-    $dir = Join-Path $env:TEMP 'pcl-e2e'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    [IO.File]::WriteAllText((Join-Path $dir 'run.sh'), ($script -replace "`r", '') + "`n", (New-Object System.Text.UTF8Encoding($false)))
-    $prev = [Console]::OutputEncoding
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-    try { $out = & wsl.exe -d $Distribution --cd $dir --exec bash ./run.sh 2>&1 }
-    finally { [Console]::OutputEncoding = $prev }
-    return (($out | ForEach-Object { "$_" }) -join "`n").Replace([string][char]0, '')
+    # The script goes in on stdin, so this works even when the distribution cannot see Windows drives.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'wsl.exe'
+    $psi.Arguments = "-d `"$Distribution`" --exec bash -s"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes(($script -replace "`r", '') + "`n")
+    $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $p.StandardInput.Close()
+    $p.WaitForExit()
+    return ($outTask.Result.TrimEnd("`r", "`n")).Replace([string][char]0, '')
 }
 
 # ------------------------------------------------------------------ setup
