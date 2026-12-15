@@ -171,7 +171,11 @@ function Invoke-Wsl([string]$script) {
     $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
     $p.StandardInput.Close()
     $p.WaitForExit()
-    return ($outTask.Result.TrimEnd("`r", "`n")).Replace([string][char]0, '')
+    $res = ($outTask.Result.TrimEnd("`r", "`n")).Replace([string][char]0, '')
+    if (-not $res) {
+        Write-Host "    [Invoke-Wsl] exit=$($p.ExitCode) stdout=<$($outTask.Result)> stderr=<$(($errTask.Result).Replace([string][char]0, ''))>"
+    }
+    return $res
 }
 
 # ------------------------------------------------------------------ setup
