@@ -17,6 +17,16 @@ macOS and an interactive `.msi` for Windows.
 - **Shells**: bash 3.2+ (the macOS system bash), bash 5, zsh, Windows PowerShell 5.1, PowerShell 7.
 - **Safe**: branch and directory names are never evaluated by the shell.
 
+## Screenshots
+
+Taken automatically by the Windows end-to-end CI job (Windows Server 2025, real Windows Terminal, WSL Ubuntu 24.04):
+
+| Installer options (WSL detected) | Theme Picker |
+|---|---|
+| ![MSI options page](docs/screenshots/msi-options.png) | ![Theme Picker](docs/screenshots/theme-picker.png) |
+| **Windows Terminal: PowerShell tab** | **Windows Terminal: WSL tab** |
+| ![PowerShell tab](docs/screenshots/windows-terminal-powershell.png) | ![WSL tab](docs/screenshots/windows-terminal-wsl.png) |
+
 ## Install
 
 ### macOS
