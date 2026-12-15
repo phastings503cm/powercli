@@ -160,6 +160,11 @@ jobs:
         if: matrix.wsl-import
         shell: pwsh
         run: |
+          # Turn on the WSL Windows feature (WSL 1 needs nothing else).
+          $f = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux
+          Write-Host "WSL feature: $($f.State)"
+          if ($f.State -ne 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -NoRestart -All | Out-Host }
+          wsl.exe --set-default-version 1
           $base = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/'
           $name = ([regex]::Matches((Invoke-WebRequest $base -UseBasicParsing).Content, 'ubuntu-base-24\.04(\.\d+)?-base-arm64\.tar\.gz') | ForEach-Object Value | Sort-Object -Unique | Select-Object -Last 1)
           Write-Host "Rootfs: $base$name"
