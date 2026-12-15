@@ -159,7 +159,7 @@ function Invoke-Wsl([string]$script) {
     # The script goes in on stdin, so this works even when the distribution cannot see Windows drives.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'wsl.exe'
-    $psi.Arguments = "-d `"$Distribution`" --exec bash -s"
+    $psi.Arguments = "-d $Distribution --exec bash -s"   # wsl.exe takes these literally: no quotes
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -240,7 +240,6 @@ $lxss = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' 
 if ($HasWsl) {
     Write-Host 'Precondition: WSL is installed with a distribution'
     Assert ($null -ne $lxss -and $lxss.PSObject.Properties['DefaultDistribution']) 'HKCU Lxss has a DefaultDistribution (what the MSI looks for)'
-    $env:PCL_E2E_DEBUG = '1'
     Assert ((Invoke-Wsl 'echo hello') -match 'hello') "wsl.exe runs commands in $Distribution"
 } else {
     Write-Host 'Precondition: no WSL distribution on this machine'

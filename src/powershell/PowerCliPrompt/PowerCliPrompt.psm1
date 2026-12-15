@@ -784,16 +784,17 @@ function Invoke-PclWsl {
     return $code
 }
 
-# Runs a script in WSL with a file streamed to its stdin. Used when the distribution cannot see
-# Windows drives (automount disabled in /etc/wsl.conf, or DrvFs unavailable).
+# Runs a command in WSL with a file streamed to its stdin. Used when the distribution cannot see
+# Windows drives (automount disabled in /etc/wsl.conf, or DrvFs unavailable). wsl.exe takes its
+# command line literally, so every argument must be a plain token (no spaces or quotes).
 function Invoke-PclWslStdin {
-    param([string]$Distribution, [string]$Script, [string[]]$ScriptArgs, [string]$InputFile)
-    foreach ($a in @($Distribution) + @($ScriptArgs) + @($Script)) {
-        if ($a -match '"') { throw 'Invoke-PclWslStdin: double quotes are not supported in arguments' }
+    param([string]$Distribution, [string[]]$Arguments, [string]$InputFile)
+    foreach ($a in @($Distribution) + @($Arguments)) {
+        if ($a -notmatch '^[A-Za-z0-9_./=:+-]+$') { throw "Invoke-PclWslStdin: unsupported argument '$a'" }
     }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'wsl.exe'
-    $psi.Arguments = '-d "' + $Distribution + '" --exec sh -c "' + $Script + '" sh ' + (($ScriptArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+    $psi.Arguments = (@('-d', $Distribution, '--exec') + @($Arguments)) -join ' '
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
@@ -838,10 +839,11 @@ function Install-PowerCliWsl {
                 $entries = @($leaf, 'themes') + @(@('VERSION', 'fonts') | Where-Object { Test-Path -LiteralPath (Join-Path $parent $_) })
                 & "$env:SystemRoot\System32\tar.exe" -cf $tar -C $parent @entries 2>&1 | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "tar.exe failed (exit $LASTEXITCODE)" }
-                $stream = 't=$(mktemp -d) || exit 5; tar -xf - -C $t || exit 5; cd $t/' + $leaf + ' || exit 5; ' +
-                    'if command -v bash >/dev/null 2>&1; then bash ./install.sh --yes --no-font --no-terminal --theme $1; rc=$?; else echo bash not found; rc=3; fi; ' +
-                    'rm -rf $t; exit $rc'
-                $code = Invoke-PclWslStdin -Distribution $d -Script $stream -ScriptArgs @($Theme) -InputFile $tar
+                $stage = '/tmp/powercli-install-' + [guid]::NewGuid().ToString('N')
+                $code = Invoke-PclWsl -Distribution $d -Arguments @('--exec', 'mkdir', '-p', $stage)
+                if ($code -eq 0) { $code = Invoke-PclWslStdin -Distribution $d -Arguments @('tar', '-xf', '-', '-C', $stage) -InputFile $tar }
+                if ($code -eq 0) { $code = Invoke-PclWsl -Distribution $d -Arguments @('--exec', 'bash', "$stage/$leaf/install.sh", '--yes', '--no-font', '--no-terminal', '--theme', $Theme) }
+                [void](Invoke-PclWsl -Distribution $d -Arguments @('--exec', 'rm', '-rf', $stage))
             }
             finally { Remove-Item -LiteralPath $tar -Force -ErrorAction SilentlyContinue }
         }
