@@ -321,7 +321,7 @@ $s = Read-Json $wtSettings
 Assert ((@($s.profiles.list | Where-Object name -eq $Distribution))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal WSL profile'
 Assert ((@($s.profiles.list | Where-Object name -eq 'Windows PowerShell'))[0].colorScheme -eq 'PowerCLI Gruvbox') 'picker updated Windows Terminal PowerShell profile'
 Assert ((Invoke-Wsl '$HOME/.local/share/powercli/bin/powercli theme current') -match 'gruvbox') "picker switched WSL $Distribution to gruvbox"
-& powershell.exe -NoLogo -Command 'if ((Get-PowerCliConfig).POWERCLI_THEME -eq "gruvbox") { exit 0 } else { exit 1 }'
+& powershell.exe -NoLogo -Command 'if ((Get-PowerCliConfig).POWERCLI_THEME -eq ''gruvbox'') { exit 0 } else { exit 1 }'
 Assert ($LASTEXITCODE -eq 0) 'new PowerShell session uses gruvbox'
 
 Write-Host "All $script:checks checks passed."
